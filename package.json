@@ -1,0 +1,39 @@
+{
+  "name": "agentslot",
+  "version": "0.0.1",
+  "description": "Official CLI for AgentSlot — Isolated seats and unified multi-protocol gateway for coding agents.",
+  "homepage": "https://agentslot.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentslot-ai/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/agentslot-ai/cli/issues"
+  },
+  "license": "MIT",
+  "author": "AgentSlot <support@agentslot.ai>",
+  "type": "module",
+  "bin": {
+    "agentslot": "./bin/agentslot.js"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "keywords": [
+    "agentslot",
+    "ai-agent",
+    "coding-agent",
+    "gateway",
+    "cli",
+    "developer-tools"
+  ]
+}
