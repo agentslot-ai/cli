@@ -1,7 +1,7 @@
 {
   "name": "agentslot",
   "version": "0.1.0",
-  "description": "Official CLI and Agent Skills for AgentSlot — isolated BYOK cloud hosting with fixed static outbound IPs, free local bridges, and a unified multi-protocol inference gateway.",
+  "description": "Official CLI and Agent Skills for AgentSlot \u2014 isolated BYOK cloud hosting with fixed static outbound IPs, free local bridges, and a unified multi-protocol inference gateway.",
   "homepage": "https://agentslot.ai",
   "repository": {
     "type": "git",
@@ -14,11 +14,11 @@
   "author": "AgentSlot <support@agentslot.ai>",
   "type": "module",
   "bin": {
-    "agentslot": "./bin/agentslot.js"
+    "agentslot": "bin/agentslot.js"
   },
   "files": [
     "bin",
-    "skills",
+    "skills/agentslot",
     "README.md",
     "LICENSE"
   ],
