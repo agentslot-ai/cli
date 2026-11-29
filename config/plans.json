@@ -1,0 +1,23 @@
+{
+  "currency": "USD",
+  "billingInterval": "month",
+  "seats": [
+    {
+      "tier": "pro",
+      "priceMonthly": 19,
+      "checkoutProductName": "AgentSlot Pro Seat"
+    },
+    {
+      "tier": "basic",
+      "priceMonthly": 9,
+      "checkoutProductName": "AgentSlot Basic Seat"
+    }
+  ],
+  "freeBridgeSlots": 5,
+  "bridgeBonusPerPro": 5,
+  "bridgeBonusPerBasic": 2,
+  "gracePeriodHours": 72,
+  "suspensionDays": 7,
+  "egressCooldownHours": 72,
+  "supportResponseBusinessDays": 3
+}

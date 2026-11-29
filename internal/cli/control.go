@@ -1,0 +1,1020 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+func (a *App) requireConfirmation(action string) error {
+	if a.Opts.Yes {
+		return nil
+	}
+	if a.Opts.NoInput {
+		return usageErr(fmt.Sprintf("confirmation required to %s", action), "Re-run with --yes to confirm non-interactively.")
+	}
+	fmt.Fprintf(a.IO.Err, "Confirm %s? [y/N]: ", action)
+	line, _ := bufio.NewReader(a.IO.In).ReadString('\n')
+	ans := strings.ToLower(strings.TrimSpace(line))
+	if ans != "y" && ans != "yes" {
+		return &CLIError{Code: "aborted", Message: "Aborted by user.", ExitCode: ExitConflict}
+	}
+	return nil
+}
+
+func (a *App) cmdOverview(ctx context.Context, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.IO.Out, "Usage: agentslot overview [--json]\n\nDisplay workspace seats, onboarding checklist, attention items, and banners.")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Seats struct {
+			Pro        struct{ Quota, Used int } `json:"pro"`
+			Basic      struct{ Quota, Used int } `json:"basic"`
+			FreeBridge struct {
+				Quota, Used, Base, Bonus int
+			} `json:"free_bridge"`
+		} `json:"seats"`
+		Onboarding map[string]bool  `json:"onboarding"`
+		Attention  []map[string]any `json:"attention"`
+		Banners    []map[string]any `json:"banners"`
+	}
+	var raw map[string]any
+	if a.Opts.JSON {
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/overview", nil, &raw); err != nil {
+			return err
+		}
+		return a.writeJSON(raw)
+	}
+	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/overview", nil, &resp); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.IO.Out, "Seats:\n  Pro         : %d / %d used\n  Basic       : %d / %d used\n  Local Bridge: %d / %d used (%d base + %d bonus)\n",
+		resp.Seats.Pro.Used, resp.Seats.Pro.Quota,
+		resp.Seats.Basic.Used, resp.Seats.Basic.Quota,
+		resp.Seats.FreeBridge.Used, resp.Seats.FreeBridge.Quota, resp.Seats.FreeBridge.Base, resp.Seats.FreeBridge.Bonus)
+	fmt.Fprintf(a.IO.Out, "Attention     : %d instance(s)\n", len(resp.Attention))
+	fmt.Fprintf(a.IO.Out, "Banners       : %d\n", len(resp.Banners))
+	return nil
+}
+
+func (a *App) cmdRegions(ctx context.Context, args []string) error {
+	if len(args) > 0 && hasHelpFlag(args) {
+		fmt.Fprintln(a.IO.Out, "Usage: agentslot regions [list] [--json]")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/regions", nil, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	regions, _ := raw["regions"].([]any)
+	tw := a.newTabWriter()
+	fmt.Fprintln(tw, "CODE\tLABEL\tPRO STOCK\tBASIC STOCK")
+	for _, item := range regions {
+		m, _ := item.(map[string]any)
+		stock, _ := m["stock"].(map[string]any)
+		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\n", m["code"], m["label"], stock["pro"], stock["basic"])
+	}
+	return tw.Flush()
+}
+
+func (a *App) cmdConnectors(ctx context.Context, args []string) error {
+	if len(args) > 0 && hasHelpFlag(args) {
+		fmt.Fprintln(a.IO.Out, "Usage: agentslot connectors [list] [--json]")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/connectors", nil, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	connectors, _ := raw["connectors"].([]any)
+	tw := a.newTabWriter()
+	fmt.Fprintln(tw, "TYPE\tLABEL\tAUTH\tOFFERED")
+	for _, item := range connectors {
+		m, _ := item.(map[string]any)
+		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\n", m["type"], m["label"], m["authorization"], m["offered"])
+	}
+	return tw.Flush()
+}
+
+func (a *App) cmdInstances(ctx context.Context, args []string) error {
+	if len(args) == 0 || hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, `Usage:
+  agentslot instances list [--json]
+  agentslot instances get <ins_...> [--json]
+  agentslot instances create --tier pro|basic|bridge [--region <code>] [--alias <name>] [--connector managed] [--confirm-borrow-pro] [--json]
+  agentslot instances update <ins_...> (--alias <name> | --clear-alias) [--json]
+  agentslot instances delete <ins_...> [--yes]
+  agentslot instances rebuild <ins_...> [--yes] [--json]
+  agentslot instances providers <ins_...> [--json]
+  agentslot instances wait <ins_...> [--timeout 120s] [--interval 2s] [--state awaiting_credentials|ready] [--json]
+  agentslot instances set-key <ins_...> [--provider <id>] [--base-url <url>] (--api-key-env <VAR> | --api-key-stdin) [--test-only] [--json]
+  agentslot instances bridge-rotate <ins_...> [--yes] [--json]
+  agentslot instances usage <ins_...> [--window 1h|24h|7d] [--json]`)
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "list", "ls":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/instances", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		list, _ := raw["instances"].([]any)
+		if len(list) == 0 {
+			fmt.Fprintln(a.IO.Out, "No instances found. Create a free local bridge or cloud instance with 'agentslot instances create'.")
+			return nil
+		}
+		tw := a.newTabWriter()
+		fmt.Fprintln(tw, "ID\tALIAS\tTIER\tREGION\tPROVIDER\tSTATE\tMODELS")
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			alias := "-"
+			if v, ok := m["alias"].(string); ok && v != "" {
+				alias = v
+			}
+			reg := "-"
+			if v, ok := m["region"].(string); ok && v != "" {
+				reg = v
+			}
+			fmt.Fprintf(tw, "%v\t%s\t%v\t%s\t%v\t%v\t%v\n",
+				m["id"], alias, m["tier"], reg, m["provider_label"], m["display_state"], m["model_count"])
+		}
+		return tw.Flush()
+
+	case "get", "show":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances get ins_...")
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/instances/"+url.PathEscape(args[1]), nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		return a.writeJSON(raw)
+
+	case "create":
+		fsFlags := flag.NewFlagSet("instances create", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		tier := fsFlags.String("tier", "", "Instance tier: pro, basic, or bridge")
+		region := fsFlags.String("region", "", "City region code (required for pro/basic)")
+		alias := fsFlags.String("alias", "", "Optional lowercase alias (1-32 chars)")
+		connector := fsFlags.String("connector", "managed", "Connector type (default: managed)")
+		borrowPro := fsFlags.Bool("confirm-borrow-pro", false, "Confirm borrowing a Pro seat for a Basic instance")
+		if err := fsFlags.Parse(args[1:]); err != nil {
+			return usageErr(err.Error(), "Run 'agentslot instances --help'.")
+		}
+		if *tier != "pro" && *tier != "basic" && *tier != "bridge" {
+			return usageErr("--tier must be pro, basic, or bridge", "Example: agentslot instances create --tier bridge --alias local-ollama")
+		}
+		body := map[string]any{
+			"tier":               *tier,
+			"connector_type":     *connector,
+			"confirm_borrow_pro": *borrowPro,
+		}
+		if strings.TrimSpace(*region) != "" {
+			body["region"] = strings.TrimSpace(*region)
+		}
+		if strings.TrimSpace(*alias) != "" {
+			body["alias"] = strings.TrimSpace(*alias)
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances", body, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["id"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Created instance %v (tier=%v, state=%v).\n", raw["id"], raw["tier"], raw["display_state"])
+		if b, ok := raw["bridge"].(map[string]any); ok {
+			if cmd, ok := b["command"].(string); ok && cmd != "" {
+				fmt.Fprintf(a.IO.Out, "\nBridge launch command (token shown once):\n  %s\n", cmd)
+			}
+		}
+		return nil
+
+	case "update", "rename":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances update ins_... --alias <name>")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("instances update", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		alias := fsFlags.String("alias", "", "New instance alias")
+		clearAlias := fsFlags.Bool("clear-alias", false, "Clear the instance alias")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Usage: agentslot instances update ins_... --alias <name>")
+		}
+		var aliasVal any
+		if *clearAlias {
+			aliasVal = nil
+		} else if strings.TrimSpace(*alias) != "" {
+			aliasVal = strings.TrimSpace(*alias)
+		} else {
+			return usageErr("pass --alias <name> or --clear-alias", "")
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPatch, "/api/v1/instances/"+url.PathEscape(id), map[string]any{"alias": aliasVal}, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Updated instance %s.\n", id)
+		return nil
+
+	case "delete", "rm":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances delete ins_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("permanently delete instance " + id + " and erase its encrypted credentials"); err != nil {
+			return err
+		}
+		if _, err := cc.Do(ctx, http.MethodDelete, "/api/v1/instances/"+url.PathEscape(id), nil, nil); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(map[string]any{"deleted": true, "id": id})
+		}
+		fmt.Fprintf(a.IO.Out, "Deleted instance %s.\n", id)
+		return nil
+
+	case "rebuild":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances rebuild ins_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("rebuild instance " + id); err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/rebuild", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Triggered rebuild for instance %s (state=%v).\n", id, raw["display_state"])
+		return nil
+
+	case "providers":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances providers ins_...")
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/instances/"+url.PathEscape(args[1])+"/providers", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		list, _ := raw["providers"].([]any)
+		tw := a.newTabWriter()
+		fmt.Fprintln(tw, "ID\tLABEL\tGROUP")
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			fmt.Fprintf(tw, "%v\t%v\t%v\n", m["id"], m["label"], m["group"])
+		}
+		return tw.Flush()
+
+	case "wait":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances wait ins_... [--timeout 120s]")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("instances wait", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		timeout := fsFlags.Duration("timeout", 2*time.Minute, "Max wait time")
+		interval := fsFlags.Duration("interval", 2*time.Second, "Poll interval")
+		targetState := fsFlags.String("state", "", "Wait for a specific display_state (default: wait until not initializing)")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Usage: agentslot instances wait ins_... [--timeout 120s]")
+		}
+		deadline := a.IO.Now().Add(*timeout)
+		for {
+			var raw map[string]any
+			if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/instances/"+url.PathEscape(id), nil, &raw); err != nil {
+				return err
+			}
+			state, _ := raw["display_state"].(string)
+			done := false
+			if *targetState != "" {
+				done = state == *targetState
+			} else {
+				done = state != "initializing"
+			}
+			if done {
+				if a.Opts.JSON {
+					return a.writeJSON(raw)
+				}
+				fmt.Fprintf(a.IO.Out, "Instance %s is now %s.\n", id, state)
+				return nil
+			}
+			if !a.IO.Now().Before(deadline) {
+				return &CLIError{
+					Code:     "wait_timeout",
+					Message:  fmt.Sprintf("Timed out waiting for instance %s (still %s).", id, state),
+					ExitCode: ExitConflict,
+				}
+			}
+			if err := a.IO.Sleep(ctx, *interval); err != nil {
+				return err
+			}
+		}
+
+	case "set-key":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances set-key ins_... --provider anthropic --api-key-env ANTHROPIC_API_KEY")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("instances set-key", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		provider := fsFlags.String("provider", "", "Provider ID (e.g. anthropic, openai, deepseek, openrouter, custom)")
+		baseURL := fsFlags.String("base-url", "", "Optional custom/provider base URL")
+		keyEnv := fsFlags.String("api-key-env", "", "Read upstream API key from this environment variable")
+		keyStdin := fsFlags.Bool("api-key-stdin", false, "Read upstream API key from stdin")
+		testOnly := fsFlags.Bool("test-only", false, "Test the API key without saving it")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Run 'agentslot instances --help'.")
+		}
+		var secret string
+		switch {
+		case *keyStdin:
+			b, err := io.ReadAll(io.LimitReader(a.IO.In, 8192))
+			if err != nil {
+				return err
+			}
+			secret = strings.TrimSpace(string(b))
+		case strings.TrimSpace(*keyEnv) != "":
+			secret = strings.TrimSpace(os.Getenv(strings.TrimSpace(*keyEnv)))
+			if secret == "" {
+				return usageErr(fmt.Sprintf("environment variable %s is empty or unset", *keyEnv), "Export the provider API key first.")
+			}
+		default:
+			return usageErr("pass --api-key-env <VAR> or --api-key-stdin (plaintext flags are intentionally disallowed)",
+				"Example: agentslot instances set-key ins_... --provider anthropic --api-key-env ANTHROPIC_API_KEY")
+		}
+		if secret == "" {
+			return usageErr("upstream API key is empty", "")
+		}
+		testReq := map[string]any{"secret": secret}
+		if strings.TrimSpace(*provider) != "" {
+			testReq["provider"] = strings.TrimSpace(*provider)
+		}
+		if strings.TrimSpace(*baseURL) != "" {
+			testReq["base_url"] = strings.TrimSpace(*baseURL)
+		}
+		var testResp struct {
+			TestID         string `json:"test_id"`
+			Fingerprint    string `json:"fingerprint"`
+			ProbeLatencyMS int    `json:"probe_latency_ms"`
+			Models         []any  `json:"models"`
+		}
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/credentials/test", testReq, &testResp); err != nil {
+			return err
+		}
+		if *testOnly {
+			if a.Opts.JSON {
+				return a.writeJSON(testResp)
+			}
+			fmt.Fprintf(a.IO.Out, "Credential test passed (fingerprint=%s, models=%d, latency=%dms). Not saved (--test-only).\n",
+				testResp.Fingerprint, len(testResp.Models), testResp.ProbeLatencyMS)
+			return nil
+		}
+		var detail map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/credentials/confirm", map[string]any{
+			"test_id": testResp.TestID,
+		}, &detail); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(detail)
+		}
+		fmt.Fprintf(a.IO.Out, "Saved credential to %s (state=%v, fingerprint=%v, models=%v).\n",
+			id, detail["display_state"], detail["credential_fingerprint"], detail["model_count"])
+		return nil
+
+	case "bridge-rotate":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances bridge-rotate ins_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("rotate local bridge token for " + id); err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/bridge/rotate", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["token"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Rotated bridge token (shown once):\n  Token  : %v\n  Command: %v\n", raw["token"], raw["command"])
+		return nil
+
+	case "usage":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances usage ins_... [--window 24h]")
+		}
+		return a.fetchUsage(ctx, cc, "/api/v1/instances/"+url.PathEscape(args[1])+"/usage", args[2:])
+
+	default:
+		return usageErr(fmt.Sprintf("unknown instances subcommand %q", args[0]), "Run 'agentslot instances --help'.")
+	}
+}
+
+func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
+	if len(args) == 0 || hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, `Usage:
+  agentslot route-groups list [--json]
+  agentslot route-groups create --name <name> [--strategy priority|weighted_affinity] [--member <ins_id[:weight]> ...] [--json]
+  agentslot route-groups update <rtg_...> --name <name> [--strategy priority|weighted_affinity] [--member <ins_id[:weight]> ...] [--json]
+  agentslot route-groups delete <rtg_...> [--yes]`)
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list", "ls":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/route-groups", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		list, _ := raw["route_groups"].([]any)
+		tw := a.newTabWriter()
+		fmt.Fprintln(tw, "ID\tNAME\tSTRATEGY\tMEMBERS")
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			members, _ := m["members"].([]any)
+			fmt.Fprintf(tw, "%v\t%v\t%v\t%d\n", m["id"], m["name"], m["strategy"], len(members))
+		}
+		return tw.Flush()
+
+	case "create":
+		body, err := parseRouteGroupFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/route-groups", body, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["id"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Created route group %v (%v, strategy=%v).\n", raw["id"], raw["name"], raw["strategy"])
+		return nil
+
+	case "update":
+		if len(args) < 2 {
+			return usageErr("route group ID is required", "Usage: agentslot route-groups update rtg_... --name <name> --member ins_...")
+		}
+		id := args[1]
+		body, err := parseRouteGroupFlags(args[2:])
+		if err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPut, "/api/v1/route-groups/"+url.PathEscape(id), body, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Updated route group %s.\n", id)
+		return nil
+
+	case "delete", "rm":
+		if len(args) < 2 {
+			return usageErr("route group ID is required", "Usage: agentslot route-groups delete rtg_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("delete route group " + id); err != nil {
+			return err
+		}
+		if _, err := cc.Do(ctx, http.MethodDelete, "/api/v1/route-groups/"+url.PathEscape(id), nil, nil); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(map[string]any{"deleted": true, "id": id})
+		}
+		fmt.Fprintf(a.IO.Out, "Deleted route group %s.\n", id)
+		return nil
+
+	default:
+		return usageErr(fmt.Sprintf("unknown route-groups subcommand %q", args[0]), "Use list, create, update, or delete.")
+	}
+}
+
+func parseRouteGroupFlags(args []string) (map[string]any, error) {
+	fsFlags := flag.NewFlagSet("route-groups", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	name := fsFlags.String("name", "", "Route group name")
+	strategy := fsFlags.String("strategy", "priority", "Strategy: priority or weighted_affinity")
+	var membersFlag stringSliceFlag
+	fsFlags.Var(&membersFlag, "member", "Member instance ID or instance_id:weight (repeatable)")
+	if err := fsFlags.Parse(args); err != nil {
+		return nil, usageErr(err.Error(), "Run 'agentslot route-groups --help'.")
+	}
+	if strings.TrimSpace(*name) == "" {
+		return nil, usageErr("--name is required", "")
+	}
+	members := make([]map[string]any, 0, len(membersFlag))
+	for _, spec := range membersFlag {
+		id, wStr, hasW := strings.Cut(strings.TrimSpace(spec), ":")
+		item := map[string]any{"instance_id": id}
+		if hasW {
+			w, err := strconv.Atoi(wStr)
+			if err != nil {
+				return nil, usageErr(fmt.Sprintf("invalid member weight in %q", spec), "Format: ins_...:100")
+			}
+			item["weight"] = w
+		}
+		members = append(members, item)
+	}
+	return map[string]any{
+		"name":     strings.TrimSpace(*name),
+		"strategy": strings.TrimSpace(*strategy),
+		"members":  members,
+	}, nil
+}
+
+func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
+	if len(args) == 0 || hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, `Usage:
+  agentslot access-points list [--json]
+  agentslot access-points create --name <name> [--route-group <rtg_...>] [--max-concurrency <n>] [--save-key] [--json] [-q]
+  agentslot access-points update <acp_...> --name <name> [--route-group <rtg_...>] [--max-concurrency <n>] [--json]
+  agentslot access-points reveal <acp_...> [--save-key] [--json] [-q]
+  agentslot access-points rotate <acp_...> [--yes] [--save-key] [--json] [-q]
+  agentslot access-points revoke <acp_...> [--yes]
+  agentslot access-points usage <acp_...> [--window 1h|24h|7d] [--json]`)
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list", "ls":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/access-points", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		list, _ := raw["access_points"].([]any)
+		tw := a.newTabWriter()
+		fmt.Fprintln(tw, "ID\tNAME\tPREFIX\tREVEALABLE\tSTATUS")
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			status := "active"
+			if m["revoked_at"] != nil {
+				status = "revoked"
+			}
+			fmt.Fprintf(tw, "%v\t%v\t%v...\t%v\t%s\n", m["id"], m["name"], m["token_prefix"], m["token_revealable"], status)
+		}
+		return tw.Flush()
+
+	case "create":
+		fsFlags := flag.NewFlagSet("access-points create", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		name := fsFlags.String("name", "", "Access point name")
+		rg := fsFlags.String("route-group", "", "Default route group ID")
+		maxConc := fsFlags.Int("max-concurrency", 0, "Optional concurrency limit")
+		saveKey := fsFlags.Bool("save-key", false, "Save the returned asl_... token into local CLI credentials")
+		if err := fsFlags.Parse(args[1:]); err != nil {
+			return usageErr(err.Error(), "Run 'agentslot access-points --help'.")
+		}
+		if strings.TrimSpace(*name) == "" {
+			return usageErr("--name is required", "")
+		}
+		body := map[string]any{"name": strings.TrimSpace(*name)}
+		if strings.TrimSpace(*rg) != "" {
+			body["default_route_group_id"] = strings.TrimSpace(*rg)
+		}
+		if *maxConc > 0 {
+			body["max_concurrency"] = *maxConc
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/access-points", body, &raw); err != nil {
+			return err
+		}
+		if *saveKey {
+			if tok, ok := raw["token"].(string); ok && tok != "" {
+				creds := a.loadCredentials()
+				creds.GatewayAPIKey = tok
+				_ = a.saveCredentials(creds)
+			}
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["token"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Created access point token (shown once):\n  %v\n", raw["token"])
+		return nil
+
+	case "update":
+		if len(args) < 2 {
+			return usageErr("access point ID is required", "Usage: agentslot access-points update acp_... --name <name>")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("access-points update", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		name := fsFlags.String("name", "", "Access point name")
+		rg := fsFlags.String("route-group", "", "Default route group ID")
+		maxConc := fsFlags.Int("max-concurrency", 0, "Optional concurrency limit")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Run 'agentslot access-points --help'.")
+		}
+		if strings.TrimSpace(*name) == "" {
+			return usageErr("--name is required", "")
+		}
+		body := map[string]any{"name": strings.TrimSpace(*name)}
+		if strings.TrimSpace(*rg) != "" {
+			body["default_route_group_id"] = strings.TrimSpace(*rg)
+		}
+		if *maxConc > 0 {
+			body["max_concurrency"] = *maxConc
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPatch, "/api/v1/access-points/"+url.PathEscape(id), body, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Updated access point %s.\n", id)
+		return nil
+
+	case "reveal":
+		if len(args) < 2 {
+			return usageErr("access point ID is required", "Usage: agentslot access-points reveal acp_...")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("access-points reveal", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		saveKey := fsFlags.Bool("save-key", false, "Save revealed asl_... token locally")
+		_ = fsFlags.Parse(args[2:])
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/access-points/"+url.PathEscape(id)+"/reveal", nil, &raw); err != nil {
+			return err
+		}
+		if *saveKey {
+			if tok, ok := raw["token"].(string); ok && tok != "" {
+				creds := a.loadCredentials()
+				creds.GatewayAPIKey = tok
+				_ = a.saveCredentials(creds)
+			}
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["token"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Revealed access point token (shown once):\n  %v\n", raw["token"])
+		return nil
+
+	case "rotate":
+		if len(args) < 2 {
+			return usageErr("access point ID is required", "Usage: agentslot access-points rotate acp_... --yes")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("access-points rotate", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		saveKey := fsFlags.Bool("save-key", false, "Save rotated asl_... token locally")
+		_ = fsFlags.Parse(args[2:])
+		if err := a.requireConfirmation("rotate token for access point " + id + " (old token stops working immediately)"); err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/access-points/"+url.PathEscape(id)+"/rotate", nil, &raw); err != nil {
+			return err
+		}
+		if *saveKey {
+			if tok, ok := raw["token"].(string); ok && tok != "" {
+				creds := a.loadCredentials()
+				creds.GatewayAPIKey = tok
+				_ = a.saveCredentials(creds)
+			}
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		if a.Opts.Quiet {
+			fmt.Fprintln(a.IO.Out, raw["token"])
+			return nil
+		}
+		fmt.Fprintf(a.IO.Out, "Rotated access point token (shown once):\n  %v\n", raw["token"])
+		return nil
+
+	case "revoke", "delete", "rm":
+		if len(args) < 2 {
+			return usageErr("access point ID is required", "Usage: agentslot access-points revoke acp_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("revoke access point " + id); err != nil {
+			return err
+		}
+		if _, err := cc.Do(ctx, http.MethodDelete, "/api/v1/access-points/"+url.PathEscape(id), nil, nil); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(map[string]any{"revoked": true, "id": id})
+		}
+		fmt.Fprintf(a.IO.Out, "Revoked access point %s.\n", id)
+		return nil
+
+	case "usage":
+		if len(args) < 2 {
+			return usageErr("access point ID is required", "Usage: agentslot access-points usage acp_... [--window 24h]")
+		}
+		return a.fetchUsage(ctx, cc, "/api/v1/access-points/"+url.PathEscape(args[1])+"/usage", args[2:])
+
+	default:
+		return usageErr(fmt.Sprintf("unknown access-points subcommand %q", args[0]), "Run 'agentslot access-points --help'.")
+	}
+}
+
+func (a *App) cmdUsage(ctx context.Context, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.IO.Out, "Usage: agentslot usage [--window 1h|24h|7d] [--json]")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	return a.fetchUsage(ctx, cc, "/api/v1/usage", args)
+}
+
+func (a *App) fetchUsage(ctx context.Context, cc *ControlClient, path string, args []string) error {
+	fsFlags := flag.NewFlagSet("usage", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	window := fsFlags.String("window", "24h", "Time window: 1h, 24h, or 7d")
+	if err := fsFlags.Parse(args); err != nil {
+		return usageErr(err.Error(), "Use --window 1h, 24h, or 7d.")
+	}
+	if *window != "1h" && *window != "24h" && *window != "7d" {
+		return usageErr(fmt.Sprintf("invalid --window %q", *window), "Use 1h, 24h, or 7d.")
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodGet, path+"?window="+url.QueryEscape(*window), nil, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	totals, _ := raw["totals"].(map[string]any)
+	fmt.Fprintf(a.IO.Out, "Usage (%s):\n  Requests   : %v (%v succeeded)\n  Input Tok  : %v\n  Output Tok : %v\n  Cache Read : %v\n",
+		*window, totals["requests"], totals["successes"], totals["input_tokens"], totals["output_tokens"], totals["cache_read_tokens"])
+	return nil
+}
+
+func (a *App) cmdBilling(ctx context.Context, args []string) error {
+	if len(args) > 0 && hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, `Usage:
+  agentslot billing [get] [--json]
+  agentslot billing checkout --tier pro|basic --region <code> [--units 1] [--json]
+  agentslot billing portal [--json]`)
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	sub := "get"
+	rest := args
+	if len(args) > 0 {
+		sub = args[0]
+		rest = args[1:]
+	}
+	switch sub {
+	case "get", "status":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/billing", nil, &raw); err != nil {
+			return err
+		}
+		return a.writeJSON(raw)
+
+	case "checkout":
+		fsFlags := flag.NewFlagSet("billing checkout", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		tier := fsFlags.String("tier", "", "Seat tier: pro or basic")
+		region := fsFlags.String("region", "", "Region code")
+		units := fsFlags.Int("units", 1, "Number of seats (1-100)")
+		if err := fsFlags.Parse(rest); err != nil {
+			return usageErr(err.Error(), "Usage: agentslot billing checkout --tier pro --region us-west --units 1")
+		}
+		if *tier != "pro" && *tier != "basic" {
+			return usageErr("--tier must be pro or basic", "")
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/checkouts", map[string]any{
+			"tier":   *tier,
+			"region": strings.TrimSpace(*region),
+			"units":  *units,
+		}, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Checkout URL:\n  %v\n", raw["checkout_url"])
+		return nil
+
+	case "portal":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/billing/portal", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Billing Portal URL:\n  %v\n", raw["url"])
+		return nil
+
+	default:
+		return usageErr(fmt.Sprintf("unknown billing subcommand %q", sub), "Use get, checkout, or portal.")
+	}
+}
+
+func (a *App) cmdNotifications(ctx context.Context, args []string) error {
+	if len(args) > 0 && hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, "Usage:\n  agentslot notifications [list] [--json]\n  agentslot notifications read")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	sub := "list"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "list", "ls":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/notifications", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		list, _ := raw["notifications"].([]any)
+		fmt.Fprintf(a.IO.Out, "Unread: %v\n", raw["unread"])
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			fmt.Fprintf(a.IO.Out, "- [%v] %v: %v\n", m["kind"], m["title"], m["body"])
+		}
+		return nil
+	case "read":
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/notifications/read", nil, nil); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(map[string]any{"ok": true})
+		}
+		fmt.Fprintln(a.IO.Out, "Marked all notifications as read.")
+		return nil
+	default:
+		return usageErr(fmt.Sprintf("unknown notifications subcommand %q", sub), "Use list or read.")
+	}
+}
+
+func (a *App) cmdSettings(ctx context.Context, args []string) error {
+	if len(args) > 0 && hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, "Usage:\n  agentslot settings [get] [--json]\n  agentslot settings update [--workspace-name <name>] [--email-notifications true|false] [--json]")
+		return nil
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	sub := "get"
+	rest := args
+	if len(args) > 0 {
+		sub = args[0]
+		rest = args[1:]
+	}
+	switch sub {
+	case "get":
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/settings", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Workspace Name     : %v\nEmail Notifications: %v\n", raw["workspace_name"], raw["email_notifications"])
+		return nil
+
+	case "update":
+		fsFlags := flag.NewFlagSet("settings update", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		wsName := fsFlags.String("workspace-name", "", "Workspace display name")
+		emailNotif := fsFlags.String("email-notifications", "", "true or false")
+		if err := fsFlags.Parse(rest); err != nil {
+			return usageErr(err.Error(), "Usage: agentslot settings update [--workspace-name <name>] [--email-notifications true|false]")
+		}
+		var current struct {
+			WorkspaceName      string `json:"workspace_name"`
+			EmailNotifications bool   `json:"email_notifications"`
+		}
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/settings", nil, &current); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*wsName) != "" {
+			current.WorkspaceName = strings.TrimSpace(*wsName)
+		}
+		if strings.TrimSpace(*emailNotif) != "" {
+			b, err := strconv.ParseBool(strings.TrimSpace(*emailNotif))
+			if err != nil {
+				return usageErr("--email-notifications must be true or false", "")
+			}
+			current.EmailNotifications = b
+		}
+		var updated map[string]any
+		if _, err := cc.Do(ctx, http.MethodPut, "/api/v1/settings", map[string]any{
+			"workspace_name":      current.WorkspaceName,
+			"email_notifications": current.EmailNotifications,
+		}, &updated); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(updated)
+		}
+		fmt.Fprintf(a.IO.Out, "Updated settings: workspace=%v, email_notifications=%v\n", updated["workspace_name"], updated["email_notifications"])
+		return nil
+
+	default:
+		return usageErr(fmt.Sprintf("unknown settings subcommand %q", sub), "Use get or update.")
+	}
+}

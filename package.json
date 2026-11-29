@@ -1,7 +1,7 @@
 {
   "name": "agentslot",
-  "version": "0.0.1",
-  "description": "Official CLI for AgentSlot — Isolated seats and unified multi-protocol gateway for coding agents.",
+  "version": "0.1.0",
+  "description": "Official CLI and Agent Skills for AgentSlot — isolated BYOK cloud hosting with fixed static outbound IPs, free local bridges, and a unified multi-protocol inference gateway.",
   "homepage": "https://agentslot.ai",
   "repository": {
     "type": "git",
@@ -18,6 +18,7 @@
   },
   "files": [
     "bin",
+    "skills",
     "README.md",
     "LICENSE"
   ],
@@ -31,7 +32,13 @@
   "keywords": [
     "agentslot",
     "ai-agent",
+    "agent-skills",
     "coding-agent",
+    "claude-code",
+    "codex",
+    "cursor",
+    "opencode",
+    "byok",
     "gateway",
     "cli",
     "developer-tools"

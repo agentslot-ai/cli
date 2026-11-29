@@ -1,0 +1,141 @@
+# AgentSlot CLI Reference (`agentslot`)
+
+Use `--json` on every command when invoking `agentslot` from an AI agent or script.
+
+## Global Flags & Environment Variables
+
+| Flag | Env var | Default | Purpose |
+|---|---|---|---|
+| `--json` | — | `false` | Emit structured JSON on stdout and structured JSON errors on stderr |
+| `--api <url>` | `AGENTSLOT_API` | `https://app.agentslot.ai` | Control plane origin |
+| `--gateway <url>` | `AGENTSLOT_GATEWAY_URL` | `https://api.agentslot.dev` | Unified inference gateway URL |
+| `--token <aslp_...>` | `AGENTSLOT_TOKEN` | Saved `~/.config/agentslot/credentials.json` | Control-plane Personal API Token |
+| `--api-key <asl_...>` | `AGENTSLOT_API_KEY` | — | Gateway Access Point token |
+| `--no-input` | — | Auto when non-TTY | Refuse interactive prompts |
+| `--yes` | — | `false` | Confirm destructive actions (delete/revoke/rotate) |
+| `-q`, `--quiet` | — | `false` | Output bare IDs or tokens when applicable |
+
+## Exit Codes
+
+| Code | Meaning | Typical recovery |
+|---|---|---|
+| `0` | Success | Proceed |
+| `1` | Runtime, network, or 5xx error | Check connectivity or retry with backoff |
+| `2` | Invalid arguments or usage error | Inspect `agentslot schema` or `<cmd> --help` |
+| `3` | Authentication required or token rejected | Run `agentslot auth login` or set `AGENTSLOT_TOKEN` / `AGENTSLOT_API_KEY` |
+| `4` | Resource not found | List parent collection first to verify ID |
+| `5` | Conflict, quota exceeded, or precondition failed | Inspect `agentslot billing get --json` or `agentslot regions list --json` |
+
+## Authentication Commands
+
+```bash
+# Interactive browser device-code login (works over SSH / DevBox / headless containers)
+agentslot auth login --no-browser
+
+# Headless CI / agent login via stdin (never leaks token into ps/argv)
+printf '%s' "$AGENTSLOT_TOKEN" | agentslot auth login --token-stdin
+
+# Verify active user, workspace, and gateway URL
+agentslot auth status --json
+
+# Manage Personal API Tokens (aslp_...)
+agentslot auth tokens list --json
+agentslot auth tokens create --name "ci-runner" --expires-days 90 --json
+agentslot auth tokens revoke pat_... --yes
+
+# Clear local credentials (add --revoke to also revoke the token server-side)
+agentslot auth logout --revoke
+```
+
+## Offline Discovery & Skills
+
+```bash
+agentslot info --json               # Platform overview, protocols, live plans from config/plans.json
+agentslot guide                     # Step-by-step quickstart
+agentslot errors --json             # Complete gateway error catalog
+agentslot schema                    # Machine-readable command/flag schema
+agentslot skill list --json
+agentslot skill show agentslot
+agentslot skill install --target all --scope project
+```
+
+## Gateway Diagnostics & Client Setup
+
+```bash
+agentslot doctor --json
+agentslot models --json
+agentslot models --protocol anthropic --json
+agentslot ping --json
+agentslot ping --model claude-sonnet-4-5 --protocol messages --json
+agentslot setup claude-code --dry-run --json
+agentslot setup opencode --write
+```
+
+## Control Plane Management
+
+### Workspace, Regions & Connectors
+
+```bash
+agentslot overview --json           # Alias: agentslot status --json
+agentslot regions list --json
+agentslot connectors list --json
+agentslot usage --window 24h --json
+agentslot billing get --json
+agentslot billing checkout --tier pro --region us-west --units 1 --json
+agentslot billing portal --json
+agentslot notifications list --json
+agentslot notifications read
+agentslot settings get --json
+agentslot settings update --workspace-name "Acme Eng" --email-notifications true --json
+```
+
+### Hosted Cloud & Local Bridge Instances
+
+```bash
+agentslot instances list --json
+agentslot instances get ins_... --json
+
+# Create a free/bonus local bridge instance (returns one-time bridge token & command)
+agentslot instances create --tier bridge --alias local-ollama --json
+
+# Create a cloud instance in a specific city region and wait until ready for credentials
+agentslot instances create --tier pro --region us-west --alias anthropic-main --json
+agentslot instances wait ins_... --timeout 120s --json
+
+# List supported built-in provider IDs for an instance
+agentslot instances providers ins_... --json
+
+# Test and store an official API key safely via environment variable or stdin
+agentslot instances set-key ins_... --provider anthropic --api-key-env ANTHROPIC_API_KEY --json
+printf '%s' "$OPENAI_API_KEY" | agentslot instances set-key ins_... --provider openai --api-key-stdin --json
+
+# Custom OpenAI-compatible endpoint
+agentslot instances set-key ins_... --provider custom --base-url https://llm.internal.example/v1 --api-key-env MY_KEY --json
+
+# Rotate bridge token, rebuild slot, inspect usage, or delete
+agentslot instances bridge-rotate ins_... --json
+agentslot instances rebuild ins_... --yes --json
+agentslot instances usage ins_... --window 24h --json
+agentslot instances delete ins_... --yes
+```
+
+### Route Groups & Failover
+
+```bash
+agentslot route-groups list --json
+agentslot route-groups create --name prod --strategy priority --member ins_primary --member ins_backup --json
+agentslot route-groups update rtg_... --name prod --strategy weighted_affinity --member ins_a:100 --member ins_b:100 --json
+agentslot route-groups delete rtg_... --yes
+```
+
+### Access Points (`asl_...`)
+
+```bash
+agentslot access-points list --json
+agentslot access-points create --name ci-claude --route-group rtg_... --max-concurrency 10 --json
+agentslot access-points reveal acp_... --json   # One-time reveal for default access point
+agentslot access-points rotate acp_... --yes --json
+agentslot access-points update acp_... --name ci-claude-v2 --max-concurrency 20 --json
+agentslot access-points usage acp_... --window 24h --json
+agentslot access-points revoke acp_... --yes
+```

@@ -1,0 +1,69 @@
+# Local Bridge Reference (`agentslot-bridge`)
+
+Local Bridge lets you connect self-hosted model servers (Ollama, vLLM, LM Studio, llama.cpp) or local API keys into the unified AgentSlot gateway over an encrypted outbound WebSocket tunnel — no public IP or inbound firewall ports required.
+
+## Free & Bonus Bridge Quota
+
+- Every account includes free local bridge slots by default (check exact allowance via `agentslot info --json` or `agentslot overview --json`).
+- Each active paid cloud seat grants additional bonus bridge slots.
+- Local bridges **never consume paid cloud seats** and can be mixed with cloud instances in the same route group for automatic failover.
+
+## Setup Flow
+
+### 1. Create a Bridge Instance
+
+```bash
+agentslot instances create --tier bridge --alias local-ollama --json
+```
+
+The response includes a one-time `bridge.token` (`aslb_...`) and ready-to-run `bridge.command`. If you lose the token later, rotate it with:
+
+```bash
+agentslot instances bridge-rotate ins_... --json
+```
+
+### 2. Install Native `agentslot-bridge`
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://app.agentslot.ai/downloads/agentslot-bridge/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://app.agentslot.ai/downloads/agentslot-bridge/install.ps1 | iex
+```
+
+### 3. Connect a Local Server or Local API Key
+
+**Option A — Point at an existing local OpenAI-compatible server (Ollama, vLLM, LM Studio):**
+
+```bash
+export AGENTSLOT_BRIDGE_TOKEN="aslb_..."
+agentslot-bridge --api https://app.agentslot.ai --local http://127.0.0.1:11434
+```
+
+Pass `--local-key <key>` if your local inference server requires authentication.
+
+**Option B — Use the built-in managed runtime with local API keys:**
+
+```bash
+agentslot-bridge provider add openai <your-key>
+agentslot-bridge models
+agentslot-bridge --api https://app.agentslot.ai --token "$AGENTSLOT_BRIDGE_TOKEN"
+```
+
+### 4. Verify & Route
+
+```bash
+agentslot instances get ins_... --json    # Verify display_state == "ready" and bridge.connected == true
+agentslot models --json                   # Local models now appear under your access point
+```
+
+## Troubleshooting
+
+- **Bridge shows `awaiting_credentials`**: The tunnel has not connected yet or has not reported any models. Verify the local server responds on `--local` and `agentslot-bridge` is running.
+- **Bridge shows `suspended_overdue`**: Paid cloud seats expired and active bridge count exceeds the remaining free + bonus bridge allowance. Forwarding pauses without deleting instances or tokens; renew seats or delete excess bridges to resume automatically.
+- **Token rejected on connect**: Rotate with `agentslot instances bridge-rotate ins_...` and update `AGENTSLOT_BRIDGE_TOKEN`.

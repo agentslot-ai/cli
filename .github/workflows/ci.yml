@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Go vet & unit tests
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Build & smoke-test CLI
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o agentslot ./cmd/agentslot
+          ./agentslot version --json
+          ./agentslot info --json > /dev/null
+          ./agentslot schema > /dev/null
+          ./agentslot skill list --json > /dev/null
+
+      - name: Validate npm launcher syntax
+        run: node --check bin/agentslot.js

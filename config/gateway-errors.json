@@ -1,0 +1,50 @@
+[
+  {
+    "type": "invalid_request",
+    "status": 400,
+    "summary": {
+      "en": "The path is not a gateway endpoint, or the method is not the endpoint's.",
+      "zh": "请求路径不是网关提供的接口，或请求方法不符。"
+    },
+    "action": {
+      "en": "Check the endpoint path against the client configuration in the console.",
+      "zh": "对照控制台中的客户端配置检查接口路径。"
+    }
+  },
+  {
+    "type": "invalid_token",
+    "status": 401,
+    "summary": {
+      "en": "The access token is missing, malformed or revoked.",
+      "zh": "访问令牌缺失、格式错误或已被吊销。"
+    },
+    "action": {
+      "en": "Copy the configuration again from the access point page in the console.",
+      "zh": "在控制台的接入点页面重新复制配置。"
+    }
+  },
+  {
+    "type": "request_too_large",
+    "status": 413,
+    "summary": {
+      "en": "The request body exceeds 32 MB.",
+      "zh": "请求体超过 32 MB。"
+    },
+    "action": {
+      "en": "Reduce attachments or context size.",
+      "zh": "减少附件或上下文体积。"
+    }
+  },
+  {
+    "type": "no_available_instance",
+    "status": 503,
+    "summary": {
+      "en": "Your account has no running instance to route to yet, or its router cannot be reached.",
+      "zh": "当前账号还没有可以承接请求的运行中实例，或其路由器暂时无法访问。"
+    },
+    "action": {
+      "en": "Check instance states in the console and update credentials where asked; retry shortly if every instance is running.",
+      "zh": "在控制台查看实例状态，并按提示更新凭证；实例都在运行时，稍后重试。"
+    }
+  }
+]
