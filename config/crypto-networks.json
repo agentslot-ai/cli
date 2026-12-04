@@ -1,0 +1,61 @@
+{
+  "payWindowMinutes": 60,
+  "networks": [
+    {
+      "id": "tron",
+      "label": "TRON (TRC20)",
+      "family": "tron",
+      "confirmations": 0,
+      "explorerAddressUrl": "https://tronscan.org/#/address/{address}",
+      "assets": [
+        { "symbol": "USDT", "contract": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6 }
+      ]
+    },
+    {
+      "id": "arbitrum",
+      "label": "Arbitrum One",
+      "family": "evm",
+      "chainId": 42161,
+      "confirmations": 20,
+      "explorerAddressUrl": "https://arbiscan.io/address/{address}",
+      "assets": [
+        { "symbol": "USDC", "contract": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "decimals": 6 },
+        { "symbol": "USDT", "contract": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "decimals": 6 }
+      ]
+    },
+    {
+      "id": "base",
+      "label": "Base",
+      "family": "evm",
+      "chainId": 8453,
+      "confirmations": 20,
+      "explorerAddressUrl": "https://basescan.org/address/{address}",
+      "assets": [
+        { "symbol": "USDC", "contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "decimals": 6 }
+      ]
+    },
+    {
+      "id": "bsc",
+      "label": "BNB Chain (BEP20)",
+      "family": "evm",
+      "chainId": 56,
+      "confirmations": 15,
+      "explorerAddressUrl": "https://bscscan.com/address/{address}",
+      "assets": [
+        { "symbol": "USDT", "contract": "0x55d398326f99059fF775485246999027B3197955", "decimals": 18 }
+      ]
+    },
+    {
+      "id": "ethereum",
+      "label": "Ethereum",
+      "family": "evm",
+      "chainId": 1,
+      "confirmations": 12,
+      "explorerAddressUrl": "https://etherscan.io/address/{address}",
+      "assets": [
+        { "symbol": "USDT", "contract": "0xdAC17F958D2ee523a2206206994597C13D831ec7", "decimals": 6 },
+        { "symbol": "USDC", "contract": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "decimals": 6 }
+      ]
+    }
+  ]
+}

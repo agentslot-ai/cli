@@ -354,7 +354,7 @@ Control Plane Management (requires 'agentslot auth login' or AGENTSLOT_TOKEN):
   route-groups    Manage multi-instance failover route groups
   access-points   Manage gateway access point tokens (asl_...)
   usage           Inspect workspace request and token metrics
-  billing         Inspect seats, batches, checkout links, and customer portal
+  billing         Inspect one-month seats and buy them with stablecoins or card
   notifications   List or mark account notifications as read
   settings        View or update workspace name and email notification settings
 

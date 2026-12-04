@@ -360,3 +360,153 @@ func TestAuthDeviceFlowAndControlPlaneCommands(t *testing.T) {
 		t.Fatalf("expected credentials.json removed, err=%v", err)
 	}
 }
+
+func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
+	var checkout map[string]any
+	var renewMonths float64
+	var refreshed bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/checkouts":
+			_ = json.NewDecoder(r.Body).Decode(&checkout)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"order_id": "chk_c1", "checkout_url": "/billing/orders/chk_c1"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/checkouts/chk_c1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "chk_c1", "tier": "pro", "units": 2, "status": "pending",
+				"crypto": map[string]any{"network": "tron", "network_label": "TRON (TRC20)", "asset": "USDT", "address": "TXyz",
+					"amount": "38", "received": "0", "status": "awaiting", "pay_before": "2026-12-04T10:00:00Z"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_a/renew":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			renewMonths, _ = body["months"].(float64)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_a", "seat": map[string]any{"period_end": "2027-02-10T08:00:00Z"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_a/refresh":
+			refreshed = true
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_a", "display_state": "awaiting_credentials"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/instances/ins_a":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_deletable", "message": "Cloud instances stay with their seat."}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+
+	code, out, errOut := runCLI(t, baseIO, append([]string{"billing", "checkout", "--tier", "pro", "--units", "2",
+		"--method", "crypto", "--network", "tron", "--asset", "usdt"}, auth...)...)
+	if code != cli.ExitOK || checkout["network"] != "tron" || checkout["asset"] != "USDT" || checkout["units"] != float64(2) ||
+		!strings.Contains(out, "Send exactly 38 USDT") || !strings.Contains(out, "TXyz") {
+		t.Fatalf("billing checkout: code=%d body=%v out=%q err=%q", code, checkout, out, errOut)
+	}
+	if code, _, _ = runCLI(t, baseIO, append([]string{"billing", "checkout", "--tier", "pro", "--method", "paypal"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("unknown method: code=%d, want usage error", code)
+	}
+
+	code, out, errOut = runCLI(t, baseIO, append([]string{"instances", "renew", "ins_a", "--months", "2"}, auth...)...)
+	if code != cli.ExitOK || renewMonths != 2 || !strings.Contains(out, "2027-02-10") {
+		t.Fatalf("instances renew: code=%d months=%v out=%q err=%q", code, renewMonths, out, errOut)
+	}
+
+	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "refresh", "ins_a", "--yes"}, auth...)...)
+	if code != cli.ExitOK || !refreshed {
+		t.Fatalf("instances refresh: code=%d err=%q", code, errOut)
+	}
+
+	// Cloud instances are not deleted: the conflict comes back with its structured code.
+	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "delete", "ins_a", "--yes", "--json"}, auth...)...)
+	if code != cli.ExitConflict || !strings.Contains(errOut, "not_deletable") {
+		t.Fatalf("instances delete of a cloud instance: code=%d err=%s", code, errOut)
+	}
+}
+
+func TestConnectorsAndAllowlistedInstanceCreate(t *testing.T) {
+	var createdConnector string
+	allowVM2API := true
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/connectors":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"connectors": []map[string]any{
+					{"type": "managed", "label": "Managed", "authorization": "api_key", "offered": true, "multi_provider": true},
+					{"type": "vm2api", "label": "VM2API", "authorization": "api_key", "offered": true, "multi_provider": true, "experimental": true},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances":
+			var req struct {
+				Tier          string `json:"tier"`
+				ConnectorType string `json:"connector_type"`
+				Alias         string `json:"alias"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			createdConnector = req.ConnectorType
+			if req.ConnectorType == "vm2api" && !allowVM2API {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error": map[string]any{"code": "connector_not_allowed", "message": "restricted to allowlisted test accounts"},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":             "ins_vmtest000000000000000001",
+				"tier":           req.Tier,
+				"connector_type": req.ConnectorType,
+				"display_state":  "initializing",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	baseIO := cli.IO{HTTP: api.Client()}
+
+	// Table output renders EXPERIMENTAL column safely for both omitted and true values.
+	code, out, errOut := runCLI(t, baseIO, "connectors", "list", "--api", api.URL, "--token", "aslp_testtoken")
+	if code != cli.ExitOK {
+		t.Fatalf("connectors list failed: code=%d err=%s", code, errOut)
+	}
+	if !strings.Contains(out, "EXPERIMENTAL") || !strings.Contains(out, "vm2api") || !strings.Contains(out, "true") || strings.Contains(out, "<nil>") {
+		t.Fatalf("unexpected connectors table:\n%s", out)
+	}
+
+	// Creating a vm2api instance passes connector_type and displays it in output.
+	code, out, errOut = runCLI(t, baseIO, "instances", "create", "--api", api.URL, "--token", "aslp_testtoken",
+		"--tier", "basic", "--region", "us-nyc", "--connector", "vm2api", "--alias", "vm-lab")
+	if code != cli.ExitOK || createdConnector != "vm2api" || !strings.Contains(out, "connector=vm2api") {
+		t.Fatalf("instances create vm2api: code=%d connector=%q out=%q err=%q", code, createdConnector, out, errOut)
+	}
+
+	// Non-allowlisted 403 maps cleanly to ExitAuth with structured error code.
+	allowVM2API = false
+	code, _, errOut = runCLI(t, baseIO, "instances", "create", "--api", api.URL, "--token", "aslp_testtoken",
+		"--tier", "basic", "--connector", "vm2api", "--json")
+	if code != cli.ExitAuth || !strings.Contains(errOut, "connector_not_allowed") {
+		t.Fatalf("forbidden vm2api create: code=%d err=%s", code, errOut)
+	}
+}
+
+func TestAccessPointForInstance(t *testing.T) {
+	var got map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_point": map[string]any{"id": "acp_1"}, "token": "asl_secret"})
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	args := []string{"access-points", "create", "--api", api.URL, "--token", "aslp_testtoken", "--name", "nyc", "--instance", "ins_1"}
+
+	code, out, errOut := runCLI(t, baseIO, append(args, "-q")...)
+	if code != cli.ExitOK || strings.TrimSpace(out) != "asl_secret" || got["instance_id"] != "ins_1" || got["default_route_group_id"] != nil {
+		t.Fatalf("create: code=%d body=%v out=%q err=%q", code, got, out, errOut)
+	}
+	// An access point has one target.
+	if code, _, _ = runCLI(t, baseIO, append(args, "--route-group", "rtg_1")...); code != cli.ExitUsage {
+		t.Fatalf("create with two targets: code=%d, want usage error", code)
+	}
+}

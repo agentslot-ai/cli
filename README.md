@@ -109,14 +109,14 @@ agentslot setup claude-code --write
 | `agentslot ping` | `asl_...` | Verify gateway health, token validity, and optional model inference round-trip |
 | `agentslot setup <client>` | Optional | Print or safely merge configs (`claude-code`, `codex`, `opencode`, `cursor`, `cline`, `roo-code`, `windsurf`, `cherry-studio`, `magpie`, `sdk-python`, `sdk-ts`, `env`) |
 | `agentslot auth <login\|status\|logout\|tokens>` | Mixed | Browser device-code login, PAT login (`--token-stdin`), and Personal API Token lifecycle |
-| `agentslot overview` | `aslp_...` | Workspace seat quotas, onboarding checklist, alerts, and billing banners |
-| `agentslot regions list` | `aslp_...` | Sellable city regions, inventory, and seat usage |
+| `agentslot overview` | `aslp_...` | Unused and active seats, onboarding checklist, alerts, and renewal reminders |
+| `agentslot regions list` | `aslp_...` | Cities open for new instances and their current stock |
 | `agentslot connectors list` | `aslp_...` | Supported upstream connector types |
-| `agentslot instances <list\|get\|create\|update\|delete\|rebuild\|providers\|wait\|usage\|set-key\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management |
+| `agentslot instances <list\|get\|create\|update\|renew\|refresh\|rebuild\|delete\|providers\|wait\|usage\|set-key\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management |
 | `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Multi-instance failover route groups |
 | `agentslot access-points <list\|create\|update\|reveal\|rotate\|revoke\|usage>` | `aslp_...` | Gateway access points (`asl_...`) |
 | `agentslot usage` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics |
-| `agentslot billing <get\|checkout\|portal>` | `aslp_...` | Inspect seat batches or create checkout/portal links |
+| `agentslot billing <get\|checkout\|order>` | `aslp_...` | Inspect seats, buy one-month seats with stablecoins or card, and follow a payment |
 | `agentslot notifications <list\|read>` | `aslp_...` | Workspace notifications |
 | `agentslot settings <get\|update>` | `aslp_...` | Workspace name and email notification preferences |
 
@@ -151,7 +151,7 @@ make build
 Cross-compile all 5 release archives and `SHA256SUMS`:
 
 ```bash
-make dist VERSION=v0.1.0
+make dist VERSION=v0.2.0
 ```
 
 ---

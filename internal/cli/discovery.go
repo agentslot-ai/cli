@@ -121,6 +121,7 @@ func (a *App) cmdGuide(args []string) error {
 			"commands": []string{
 				"agentslot access-points list --json",
 				"agentslot access-points create --name dev-laptop --json",
+				"agentslot access-points create --name claude-nyc --instance <instance_id> --json",
 			},
 		},
 		{
@@ -241,11 +242,11 @@ func (a *App) cmdSchema(args []string) error {
 			{Name: "overview", Summary: "Workspace seat quotas, onboarding checklist, alerts, and banners", Auth: "management_token"},
 			{Name: "regions", Summary: "List sellable city regions, stock, and seat usage", Auth: "management_token", Subcommands: []string{"list"}},
 			{Name: "connectors", Summary: "List supported connector types", Auth: "management_token", Subcommands: []string{"list"}},
-			{Name: "instances", Summary: "Create, inspect, wait, set-key, rotate bridge, rebuild, and delete instances", Auth: "management_token", Subcommands: []string{"list", "get", "create", "update", "delete", "rebuild", "providers", "wait", "usage", "set-key", "bridge-rotate"}},
+			{Name: "instances", Summary: "Create (redeeming a one-month seat), inspect, wait, set-key, renew, refresh, rebuild and rotate bridge instances; delete local bridges", Auth: "management_token", Subcommands: []string{"list", "get", "create", "update", "renew", "refresh", "rebuild", "delete", "providers", "wait", "usage", "set-key", "bridge-rotate"}, Examples: []string{"agentslot instances renew ins_... --months 1 --json"}},
 			{Name: "route-groups", Summary: "Manage multi-instance failover route groups", Auth: "management_token", Subcommands: []string{"list", "create", "update", "delete"}},
 			{Name: "access-points", Summary: "Manage gateway access points (asl_...)", Auth: "management_token", Subcommands: []string{"list", "create", "update", "reveal", "rotate", "revoke", "usage"}},
 			{Name: "usage", Summary: "Account-wide gateway request and token usage metrics", Auth: "management_token"},
-			{Name: "billing", Summary: "Inspect seats, subscription batches, create checkout, or open portal", Auth: "management_token", Subcommands: []string{"get", "checkout", "portal"}},
+			{Name: "billing", Summary: "Inspect unused one-month seats and instance seats, buy seats with stablecoins or card, or follow an order", Auth: "management_token", Subcommands: []string{"get", "checkout", "order"}, Examples: []string{"agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json"}},
 			{Name: "notifications", Summary: "List account notifications or mark all as read", Auth: "management_token", Subcommands: []string{"list", "read"}},
 			{Name: "settings", Summary: "View or update workspace name and email notification preference", Auth: "management_token", Subcommands: []string{"get", "update"}},
 		},

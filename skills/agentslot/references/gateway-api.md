@@ -30,7 +30,7 @@ Revoking an access point takes effect immediately across all gateway nodes.
 | `<route-group>/<model>` | Routes via a specific route group |
 | `<instance-alias>/up/<model>` | Pins the request directly to a specific instance (uses alias when lowercase alphanumeric + hyphens, else instance ID with `_` replaced by `-`) |
 
-Run `agentslot models --json` (or `GET /v1/models`) to see every exact model name currently available to the active access point.
+Run `agentslot models --json` (or `GET /v1/models`) to see every model name currently available to the active access point. Each model is listed once, under its own name; instance-pinned names (`<instance-alias>/up/<model>`) are not listed but can still be requested.
 
 ## Route Groups, Session Stickiness & Failover
 

@@ -123,10 +123,11 @@ func (a *App) cmdConnectors(ctx context.Context, args []string) error {
 	}
 	connectors, _ := raw["connectors"].([]any)
 	tw := a.newTabWriter()
-	fmt.Fprintln(tw, "TYPE\tLABEL\tAUTH\tOFFERED")
+	fmt.Fprintln(tw, "TYPE\tLABEL\tAUTH\tOFFERED\tEXPERIMENTAL")
 	for _, item := range connectors {
 		m, _ := item.(map[string]any)
-		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\n", m["type"], m["label"], m["authorization"], m["offered"])
+		exp, _ := m["experimental"].(bool)
+		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\t%v\n", m["type"], m["label"], m["authorization"], m["offered"], exp)
 	}
 	return tw.Flush()
 }
@@ -136,15 +137,23 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 		fmt.Fprintln(a.IO.Out, `Usage:
   agentslot instances list [--json]
   agentslot instances get <ins_...> [--json]
-  agentslot instances create --tier pro|basic|bridge [--region <code>] [--alias <name>] [--connector managed] [--confirm-borrow-pro] [--json]
+  agentslot instances create --tier pro|basic|bridge [--region <code>] [--alias <name>] [--connector managed|<type>] [--json]
   agentslot instances update <ins_...> (--alias <name> | --clear-alias) [--json]
-  agentslot instances delete <ins_...> [--yes]
+  agentslot instances renew <ins_...> [--months 1] [--json]
+  agentslot instances refresh <ins_...> [--yes] [--json]
   agentslot instances rebuild <ins_...> [--yes] [--json]
+  agentslot instances delete <ins_...> [--yes]
   agentslot instances providers <ins_...> [--json]
   agentslot instances wait <ins_...> [--timeout 120s] [--interval 2s] [--state awaiting_credentials|ready] [--json]
   agentslot instances set-key <ins_...> [--provider <id>] [--base-url <url>] (--api-key-env <VAR> | --api-key-stdin) [--test-only] [--json]
   agentslot instances bridge-rotate <ins_...> [--yes] [--json]
-  agentslot instances usage <ins_...> [--window 1h|24h|7d] [--json]`)
+  agentslot instances usage <ins_...> [--window 1h|24h|7d] [--json]
+
+A pro or basic instance redeems one unused one-month seat of its tier when it is created; its seat
+starts then and stays with the instance. renew extends the seat with unused seats, one month each.
+refresh erases the instance's credentials, sign-in and data and brings it up again with the same
+outbound IP. Cloud instances cannot be deleted; they end when their seat expires. delete applies to
+local bridge instances.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -203,7 +212,6 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 		region := fsFlags.String("region", "", "City region code (required for pro/basic)")
 		alias := fsFlags.String("alias", "", "Optional lowercase alias (1-32 chars)")
 		connector := fsFlags.String("connector", "managed", "Connector type (default: managed)")
-		borrowPro := fsFlags.Bool("confirm-borrow-pro", false, "Confirm borrowing a Pro seat for a Basic instance")
 		if err := fsFlags.Parse(args[1:]); err != nil {
 			return usageErr(err.Error(), "Run 'agentslot instances --help'.")
 		}
@@ -211,9 +219,8 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 			return usageErr("--tier must be pro, basic, or bridge", "Example: agentslot instances create --tier bridge --alias local-ollama")
 		}
 		body := map[string]any{
-			"tier":               *tier,
-			"connector_type":     *connector,
-			"confirm_borrow_pro": *borrowPro,
+			"tier":           *tier,
+			"connector_type": *connector,
 		}
 		if strings.TrimSpace(*region) != "" {
 			body["region"] = strings.TrimSpace(*region)
@@ -232,7 +239,7 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 			fmt.Fprintln(a.IO.Out, raw["id"])
 			return nil
 		}
-		fmt.Fprintf(a.IO.Out, "Created instance %v (tier=%v, state=%v).\n", raw["id"], raw["tier"], raw["display_state"])
+		fmt.Fprintf(a.IO.Out, "Created instance %v (tier=%v, connector=%v, state=%v).\n", raw["id"], raw["tier"], raw["connector_type"], raw["display_state"])
 		if b, ok := raw["bridge"].(map[string]any); ok {
 			if cmd, ok := b["command"].(string); ok && cmd != "" {
 				fmt.Fprintf(a.IO.Out, "\nBridge launch command (token shown once):\n  %s\n", cmd)
@@ -270,12 +277,58 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 		fmt.Fprintf(a.IO.Out, "Updated instance %s.\n", id)
 		return nil
 
+	case "renew":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances renew ins_... --months 1")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("instances renew", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		months := fsFlags.Int("months", 1, "Months to renew by, one unused seat each (1-36)")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Usage: agentslot instances renew ins_... --months 1")
+		}
+		if *months < 1 || *months > 36 {
+			return usageErr("--months must be between 1 and 36", "")
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/renew", map[string]any{"months": *months}, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		end := "-"
+		if seat, ok := raw["seat"].(map[string]any); ok {
+			end = fmt.Sprint(seat["period_end"])
+		}
+		fmt.Fprintf(a.IO.Out, "Renewed instance %s by %d month(s); its seat now runs until %s.\n", id, *months, end)
+		return nil
+
+	case "refresh":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances refresh ins_... --yes")
+		}
+		id := args[1]
+		if err := a.requireConfirmation("refresh instance " + id + ", erasing its credentials, sign-in and data while keeping its outbound IP"); err != nil {
+			return err
+		}
+		var raw map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/refresh", nil, &raw); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(raw)
+		}
+		fmt.Fprintf(a.IO.Out, "Refreshing instance %s; set its credential again once it is ready (state=%v).\n", id, raw["display_state"])
+		return nil
+
 	case "delete", "rm":
 		if len(args) < 2 {
 			return usageErr("instance ID is required", "Usage: agentslot instances delete ins_... --yes")
 		}
 		id := args[1]
-		if err := a.requireConfirmation("permanently delete instance " + id + " and erase its encrypted credentials"); err != nil {
+		if err := a.requireConfirmation("permanently delete local bridge instance " + id); err != nil {
 			return err
 		}
 		if _, err := cc.Do(ctx, http.MethodDelete, "/api/v1/instances/"+url.PathEscape(id), nil, nil); err != nil {
@@ -604,7 +657,7 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
 	if len(args) == 0 || hasHelpFlag(args[:1]) {
 		fmt.Fprintln(a.IO.Out, `Usage:
   agentslot access-points list [--json]
-  agentslot access-points create --name <name> [--route-group <rtg_...>] [--max-concurrency <n>] [--save-key] [--json] [-q]
+  agentslot access-points create --name <name> [--instance <ins_...> | --route-group <rtg_...>] [--max-concurrency <n>] [--save-key] [--json] [-q]
   agentslot access-points update <acp_...> --name <name> [--route-group <rtg_...>] [--max-concurrency <n>] [--json]
   agentslot access-points reveal <acp_...> [--save-key] [--json] [-q]
   agentslot access-points rotate <acp_...> [--yes] [--save-key] [--json] [-q]
@@ -642,6 +695,7 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
 		fsFlags := flag.NewFlagSet("access-points create", flag.ContinueOnError)
 		fsFlags.SetOutput(io.Discard)
 		name := fsFlags.String("name", "", "Access point name")
+		instance := fsFlags.String("instance", "", "Instance ID to serve alone, instead of a route group")
 		rg := fsFlags.String("route-group", "", "Default route group ID")
 		maxConc := fsFlags.Int("max-concurrency", 0, "Optional concurrency limit")
 		saveKey := fsFlags.Bool("save-key", false, "Save the returned asl_... token into local CLI credentials")
@@ -652,6 +706,12 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
 			return usageErr("--name is required", "")
 		}
 		body := map[string]any{"name": strings.TrimSpace(*name)}
+		if strings.TrimSpace(*instance) != "" {
+			if strings.TrimSpace(*rg) != "" {
+				return usageErr("--instance and --route-group cannot be combined", "")
+			}
+			body["instance_id"] = strings.TrimSpace(*instance)
+		}
 		if strings.TrimSpace(*rg) != "" {
 			body["default_route_group_id"] = strings.TrimSpace(*rg)
 		}
@@ -842,8 +902,13 @@ func (a *App) cmdBilling(ctx context.Context, args []string) error {
 	if len(args) > 0 && hasHelpFlag(args[:1]) {
 		fmt.Fprintln(a.IO.Out, `Usage:
   agentslot billing [get] [--json]
-  agentslot billing checkout --tier pro|basic --region <code> [--units 1] [--json]
-  agentslot billing portal [--json]`)
+  agentslot billing checkout --tier pro|basic [--units 1] [--method crypto|card] [--network <id> --asset <symbol>] [--instance <ins_...>] [--json]
+  agentslot billing order <chk_...> [--json]
+
+Seats are sold as one-month units, not tied to a city. Creating a pro or basic instance redeems one;
+renewing an instance redeems more. Stablecoins (--method crypto, the default when available) are paid
+to an address derived for the order; billing get lists the accepted networks and tokens. --instance
+renews that instance with the bought months as soon as they are paid.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -868,42 +933,80 @@ func (a *App) cmdBilling(ctx context.Context, args []string) error {
 		fsFlags := flag.NewFlagSet("billing checkout", flag.ContinueOnError)
 		fsFlags.SetOutput(io.Discard)
 		tier := fsFlags.String("tier", "", "Seat tier: pro or basic")
-		region := fsFlags.String("region", "", "Region code")
-		units := fsFlags.Int("units", 1, "Number of seats (1-100)")
+		units := fsFlags.Int("units", 1, "Number of one-month seats (1-100)")
+		method := fsFlags.String("method", "", "Payment method: crypto (recommended) or card")
+		network := fsFlags.String("network", "", "Stablecoin network, for example tron or base")
+		asset := fsFlags.String("asset", "", "Stablecoin token, for example USDT or USDC")
+		instance := fsFlags.String("instance", "", "Renew this instance (ins_...) with the bought months")
+		const usage = "Usage: agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT"
 		if err := fsFlags.Parse(rest); err != nil {
-			return usageErr(err.Error(), "Usage: agentslot billing checkout --tier pro --region us-west --units 1")
+			return usageErr(err.Error(), usage)
 		}
-		if *tier != "pro" && *tier != "basic" {
-			return usageErr("--tier must be pro or basic", "")
+		if *tier != "pro" && *tier != "basic" && strings.TrimSpace(*instance) == "" {
+			return usageErr("--tier must be pro or basic", usage)
+		}
+		if *method != "" && *method != "crypto" && *method != "card" {
+			return usageErr("--method must be crypto or card", usage)
+		}
+		body := map[string]any{"units": *units}
+		for k, v := range map[string]string{"tier": *tier, "method": *method, "network": *network, "asset": strings.ToUpper(*asset),
+			"instance_id": *instance} {
+			if v = strings.TrimSpace(v); v != "" {
+				body[k] = v
+			}
 		}
 		var raw map[string]any
-		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/checkouts", map[string]any{
-			"tier":   *tier,
-			"region": strings.TrimSpace(*region),
-			"units":  *units,
-		}, &raw); err != nil {
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/checkouts", body, &raw); err != nil {
 			return err
+		}
+		orderID, _ := raw["order_id"].(string)
+		checkoutURL, _ := raw["checkout_url"].(string)
+		if strings.HasPrefix(checkoutURL, "/") {
+			// A stablecoin order is paid by transfer; its instructions come from the order.
+			var order map[string]any
+			if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/checkouts/"+url.PathEscape(orderID), nil, &order); err != nil {
+				return err
+			}
+			if a.Opts.JSON {
+				return a.writeJSON(order)
+			}
+			return a.printOrder(order)
 		}
 		if a.Opts.JSON {
 			return a.writeJSON(raw)
 		}
-		fmt.Fprintf(a.IO.Out, "Checkout URL:\n  %v\n", raw["checkout_url"])
+		fmt.Fprintf(a.IO.Out, "Order %s\nCheckout URL:\n  %s\n", orderID, checkoutURL)
 		return nil
 
-	case "portal":
-		var raw map[string]any
-		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/billing/portal", nil, &raw); err != nil {
+	case "order":
+		if len(rest) < 1 {
+			return usageErr("order ID is required", "Usage: agentslot billing order chk_...")
+		}
+		var order map[string]any
+		if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/checkouts/"+url.PathEscape(rest[0]), nil, &order); err != nil {
 			return err
 		}
 		if a.Opts.JSON {
-			return a.writeJSON(raw)
+			return a.writeJSON(order)
 		}
-		fmt.Fprintf(a.IO.Out, "Billing Portal URL:\n  %v\n", raw["url"])
-		return nil
+		return a.printOrder(order)
 
 	default:
-		return usageErr(fmt.Sprintf("unknown billing subcommand %q", sub), "Use get, checkout, or portal.")
+		return usageErr(fmt.Sprintf("unknown billing subcommand %q", sub), "Use get, checkout or order.")
 	}
+}
+
+// printOrder prints a checkout order and, for a stablecoin order, what to send where.
+func (a *App) printOrder(order map[string]any) error {
+	fmt.Fprintf(a.IO.Out, "Order %v: %v one-month %v seat(s), %v\n", order["id"], order["units"], order["tier"], order["status"])
+	c, ok := order["crypto"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	fmt.Fprintf(a.IO.Out, "Send exactly %v %v on %v to:\n  %v\n", c["amount"], c["asset"], c["network_label"], c["address"])
+	fmt.Fprintf(a.IO.Out, "Received so far: %v %v (%v). Pay before %v.\n", c["received"], c["asset"], c["status"], c["pay_before"])
+	fmt.Fprintf(a.IO.Out, "Check progress with: agentslot billing order %v\n", order["id"])
+	return nil
 }
 
 func (a *App) cmdNotifications(ctx context.Context, args []string) error {

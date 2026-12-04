@@ -18,6 +18,5 @@
   "bridgeBonusPerBasic": 2,
   "gracePeriodHours": 72,
   "suspensionDays": 7,
-  "egressCooldownHours": 72,
   "supportResponseBusinessDays": 3
 }

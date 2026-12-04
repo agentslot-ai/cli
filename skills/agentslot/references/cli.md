@@ -80,14 +80,20 @@ agentslot overview --json           # Alias: agentslot status --json
 agentslot regions list --json
 agentslot connectors list --json
 agentslot usage --window 24h --json
-agentslot billing get --json
-agentslot billing checkout --tier pro --region us-west --units 1 --json
-agentslot billing portal --json
+agentslot billing get --json                                    # Unused seats, instance seats, payment networks
+agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json
+agentslot billing checkout --tier basic --units 2 --method card --json
+agentslot billing checkout --instance ins_... --units 3 --json   # The bought months renew this instance once paid
+agentslot billing order chk_... --json                          # Payment progress of an order
 agentslot notifications list --json
 agentslot notifications read
 agentslot settings get --json
 agentslot settings update --workspace-name "Acme Eng" --email-notifications true --json
 ```
+
+Seats are sold as one-month units per tier, without a city, and stay available until used. Creating a Pro or Basic instance redeems one unused seat of its tier; the month starts at that moment and the seat stays with the instance. Nothing renews automatically.
+
+A stablecoin checkout returns an address and an exact amount. The transfer spends the user's money: never send it, or choose the number of seats, without the user's explicit instruction.
 
 ### Hosted Cloud & Local Bridge Instances
 
@@ -112,10 +118,19 @@ printf '%s' "$OPENAI_API_KEY" | agentslot instances set-key ins_... --provider o
 # Custom OpenAI-compatible endpoint
 agentslot instances set-key ins_... --provider custom --base-url https://llm.internal.example/v1 --api-key-env MY_KEY --json
 
-# Rotate bridge token, rebuild slot, inspect usage, or delete
-agentslot instances bridge-rotate ins_... --json
+# Renew a cloud instance with unused seats of its tier, one month each
+agentslot instances renew ins_... --months 1 --json
+
+# Start over on the same outbound IP: erases the credential, sign-in and data; keeps the alias, access points and route groups
+agentslot instances refresh ins_... --yes --json
+
+# Recreate the runtime and keep the stored credential
 agentslot instances rebuild ins_... --yes --json
+
 agentslot instances usage ins_... --window 24h --json
+
+# Local bridges only: rotate the token, or delete the bridge. Cloud instances cannot be deleted
+agentslot instances bridge-rotate ins_... --json
 agentslot instances delete ins_... --yes
 ```
 
@@ -133,6 +148,7 @@ agentslot route-groups delete rtg_... --yes
 ```bash
 agentslot access-points list --json
 agentslot access-points create --name ci-claude --route-group rtg_... --max-concurrency 10 --json
+agentslot access-points create --name claude-nyc --instance ins_... --json   # Requests reach this instance only
 agentslot access-points reveal acp_... --json   # One-time reveal for default access point
 agentslot access-points rotate acp_... --yes --json
 agentslot access-points update acp_... --name ci-claude-v2 --max-concurrency 20 --json

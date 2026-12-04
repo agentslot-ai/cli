@@ -21,7 +21,7 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 | `cooling_down` | Upstream returned 429 or exhausted balance (`retry_after` set) | Traffic automatically fails over to other route-group members; top up provider if balance exhausted |
 | `credentials_outdated` | Upstream rejected stored API key | Replace key with `agentslot instances set-key ins_...` |
 | `network_error` | Egress cannot reach upstream | Platform auto-alerts and recovers; traffic fails over if backup instances exist |
-| `suspended_overdue` | Subscription overdue past grace period or bridge count above allowance | Inspect `agentslot billing get --json` or delete excess bridges |
+| `suspended_overdue` | The instance's seat ended and was not renewed within the grace period, or the bridge count is above the allowance | Renew with `agentslot instances renew ins_...`, or delete excess bridges |
 
 ## Control Plane Errors (`https://app.agentslot.ai/api/*`)
 
@@ -29,6 +29,17 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 |---|---|---|
 | `401` | `unauthenticated` | Missing, expired, or revoked `aslp_` token. Run `agentslot auth login` or set `AGENTSLOT_TOKEN` |
 | `403` | `session_required` | Endpoint requires an interactive browser cookie session (e.g., approving CLI device login) |
-| `409` | `no_seat` / `insufficient_stock` | No available seat quota or city stock. Check `agentslot regions list --json` and `agentslot billing get --json` |
+| `402` | `no_seat` | No unused one-month seat of the tier, or fewer than the months to renew. Buy seats with `agentslot billing checkout` |
+| `409` | `insufficient_stock` | No city can take a new instance of this tier right now, so seats are not sold. Try again later |
+| `503` | `egress_provisioning` | The instance's fixed outbound IP is being bought and checked (usually under a minute). Send the same `instances create` again in about 10 seconds; nothing was created and no seat was used |
+| `503` | `no_capacity` | The city is out of stock for a new instance. Choose another city from `agentslot regions list --json` or try again later; no seat was used |
+| `409` | `region_not_sellable` | The city is closed for new instances. Choose another city |
+| `409` | `not_deletable` | Cloud instances stay with their seat. Use `agentslot instances refresh ins_... --yes` to start over |
+| `409` | `not_refreshable` | The instance is still starting, is being removed, or is a local bridge |
+| `429` | `rebuild_limited` | An instance can be refreshed or rebuilt once every 24 hours |
+| `409` | `no_seat_to_renew` / `seat_ended` | The instance holds no seat, or its seat has ended for good. Create a new instance instead |
+| `400` | `invalid_network` | The network or token is not accepted. `agentslot billing get --json` lists the accepted ones |
+| `503` | `checkout_unavailable` | The payment method is not available right now. Try the other one |
+| `429` | `too_many_checkouts` | Too many seat checkouts left unpaid within 24 hours. Pay an open checkout or try again later |
 | `409` | `not_ready` | Instance container is still starting; run `agentslot instances wait ins_...` |
 | `422` | `credential_rejected` / `rate_limited` / `upstream_unreachable` | Upstream provider rejected the key or probe during `set-key`; check provider ID, key scope, and base URL |

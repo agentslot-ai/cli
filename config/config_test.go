@@ -34,7 +34,7 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	if p.FreeBridgeSlots != 5 || p.BridgeBonusPerPro != 5 || p.BridgeBonusPerBasic != 2 ||
-		p.GracePeriodHours != 72 || p.SuspensionDays != 7 || p.EgressCooldownHours != 72 {
+		p.GracePeriodHours != 72 || p.SuspensionDays != 7 {
 		t.Errorf("billing periods = %+v", p)
 	}
 	if p.SupportResponseBusinessDays <= 0 || p.SupportResponseBusinessDays > 3 {

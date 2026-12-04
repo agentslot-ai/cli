@@ -1,6 +1,8 @@
 # Local Bridge Reference (`agentslot-bridge`)
 
-Local Bridge lets you connect self-hosted model servers (Ollama, vLLM, LM Studio, llama.cpp) or local API keys into the unified AgentSlot gateway over an encrypted outbound WebSocket tunnel — no public IP or inbound firewall ports required.
+Local Bridge lets you connect local AI subscriptions, API keys, or self-hosted model servers (Ollama, vLLM, LM Studio, llama.cpp) into the unified AgentSlot gateway over an encrypted outbound WebSocket tunnel — no public IP or inbound firewall ports required.
+
+> **Who it's for:** Best suited for users who can manage their own local network, outbound IP/proxy, and runtime environment. Local bridges run directly on your machine and do not include a cloud isolated environment or fixed outbound IP.
 
 ## Free & Bonus Bridge Quota
 
@@ -65,5 +67,5 @@ agentslot models --json                   # Local models now appear under your a
 ## Troubleshooting
 
 - **Bridge shows `awaiting_credentials`**: The tunnel has not connected yet or has not reported any models. Verify the local server responds on `--local` and `agentslot-bridge` is running.
-- **Bridge shows `suspended_overdue`**: Paid cloud seats expired and active bridge count exceeds the remaining free + bonus bridge allowance. Forwarding pauses without deleting instances or tokens; renew seats or delete excess bridges to resume automatically.
+- **Bridge shows `suspended_overdue`**: Cloud seats ended and the active bridge count exceeds the remaining free + bonus bridge allowance. Forwarding pauses without deleting instances or tokens; renew seats or delete excess bridges to resume automatically.
 - **Token rejected on connect**: Rotate with `agentslot instances bridge-rotate ins_...` and update `AGENTSLOT_BRIDGE_TOKEN`.

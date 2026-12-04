@@ -1,6 +1,6 @@
 {
   "name": "agentslot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Official CLI and Agent Skills for AgentSlot \u2014 isolated BYOK cloud hosting with fixed static outbound IPs, free local bridges, and a unified multi-protocol inference gateway.",
   "homepage": "https://agentslot.ai",
   "repository": {
