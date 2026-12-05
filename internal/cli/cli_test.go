@@ -627,3 +627,17 @@ func TestUsageWindows(t *testing.T) {
 		t.Errorf("asked %q", asked)
 	}
 }
+
+func TestInstanceQuotasVM2API(t *testing.T) {
+	card := map[string]any{"platform": "anthropic", "account_tier": "max", "utilization_5h": 0.42, "reset_5h": "1796230200",
+		"status_5h": "allowed", "utilization_7d_oi": 1.0, "status_7d_oi": "rejected", "readAt": "2026-12-05T08:00:00Z"}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_v", "connector_type": "vm2api", "quotas": []any{card}})
+	}))
+	defer api.Close()
+	code, out, errOut := runCLI(t, cli.IO{HTTP: api.Client()}, "instances", "quotas", "ins_v", "--api", api.URL, "--token", "aslp_testtoken")
+	if code != cli.ExitOK || !strings.Contains(out, "VM2API · max") || !strings.Contains(out, "58%") || !strings.Contains(out, "2026-12-02T") ||
+		!strings.Contains(out, "7 days · Fable") || strings.Contains(out, "7 days · Sonnet") {
+		t.Fatalf("vm2api quotas: code=%d out=%q err=%q", code, out, errOut)
+	}
+}

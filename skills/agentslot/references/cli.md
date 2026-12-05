@@ -92,7 +92,7 @@ agentslot settings get --json
 agentslot settings update --workspace-name "Acme Eng" --email-notifications true --json
 ```
 
-Usage counts each request once by how it ended: answered, failed (`errors`, keyed by the vendor's error type such as `rate_limit_error`, else `http_<status>`) or canceled by its client. A try that failed before another account took over counts for its tokens only, and requests the gateway refused before forwarding are not counted. `cache_hit_rate` is cache read tokens over the whole prompt (input, cache read and cache write tokens). `--window` is `1h`, `24h`, `7d`, `30d` or `all` (everything since the first request). `routes live` reports `state` (`live`, `connecting`, `not_ready`, `unsupported`), the number of requests going now, and each route's phase (`started`, `attempt`, `responding`, `attempt_done`, `done`, `dropped`), tries, instance, model, status and timings.
+Usage counts each request once by how it ended: answered, failed (`errors`, keyed by the vendor's error type such as `rate_limit_error`, on VM2API instances VM2API's own error class such as `rate_limit` or `unavailable`, else `http_<status>`) or canceled by its client. A try that failed before another account took over counts for its tokens only, and requests the gateway refused before forwarding are not counted. `cache_hit_rate` is cache read tokens over the whole prompt (input, cache read and cache write tokens). `--window` is `1h`, `24h`, `7d`, `30d` or `all` (everything since the first request). `routes live` reports `state` (`live`, `connecting`, `not_ready`, `unsupported`), the number of requests going now, and each route's phase (`started`, `attempt`, `responding`, `attempt_done`, `done`, `dropped`), tries, instance, model, status and timings.
 
 Seats are sold as one-month units per tier, without a city, and stay available until used. Creating a Pro or Basic instance redeems one unused seat of its tier; the month starts at that moment and the seat stays with the instance. Nothing renews automatically.
 
@@ -132,7 +132,8 @@ agentslot instances rebuild ins_... --yes --json
 
 agentslot instances usage ins_... --window 24h --json
 
-# What is left of the account or key the instance holds, one card per account with every limit the vendor reports;
+# What is left of the account or key the instance holds, one card per account with every limit the vendor reports
+# (a VM2API instance's card is VM2API's own: utilization_5h / _7d / _7d_sonnet / _7d_oi from 0 to 1, resets in Unix seconds);
 # --refresh reads it again from the vendor (at most once in 30 seconds), --history lists the readings kept per limit
 agentslot instances quotas ins_... --json
 agentslot instances quotas ins_... --refresh --json

@@ -606,6 +606,10 @@ func (a *App) instanceQuotas(ctx context.Context, cc *ControlClient, id string, 
 	}
 	fmt.Fprintln(tw, "CARD\tACCOUNT\tLIMIT\tLEFT\tRESETS")
 	for _, c := range list.Data {
+		if _, vm2api := c["account_tier"]; vm2api {
+			printVM2APIQuotaCard(tw, c)
+			continue
+		}
 		windows, _ := c["windows"].([]any)
 		if balance, _ := c["balance"].(string); balance != "" {
 			fmt.Fprintf(tw, "%v\t%v\tbalance\t%s\t-\n", c["name"], valueOr(c["user"], "-"), balance)
@@ -624,6 +628,41 @@ func (a *App) instanceQuotas(ctx context.Context, cc *ControlClient, id string, 
 		}
 	}
 	return tw.Flush()
+}
+
+// vm2apiQuotaWindows are the windows a VM2API quota card tells, by their field suffix.
+var vm2apiQuotaWindows = []struct{ key, name string }{
+	{"5h", "5 hours"}, {"7d", "7 days"}, {"7d_sonnet", "7 days · Sonnet"}, {"7d_oi", "7 days · Fable"},
+}
+
+// printVM2APIQuotaCard prints a VM2API slot's card: for each window it reports, the share left and the
+// reset, which VM2API tells in Unix seconds.
+func printVM2APIQuotaCard(tw io.Writer, c map[string]any) {
+	card := fmt.Sprintf("VM2API · %v", valueOr(c["account_tier"], "-"))
+	for _, w := range vm2apiQuotaWindows {
+		used, ok := c["utilization_"+w.key].(float64)
+		if !ok {
+			continue
+		}
+		left := fmt.Sprintf("%.0f%%", 100-min(max(used*100, 0), 100))
+		if status, _ := c["status_"+w.key].(string); status == "rejected" || status == "rate_limited" {
+			left = "0%"
+		}
+		reset := "-"
+		switch v := c["reset_"+w.key].(type) {
+		case string:
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+				reset = time.Unix(n, 0).UTC().Format(time.RFC3339)
+			} else if v != "" {
+				reset = v
+			}
+		case float64:
+			if v > 0 {
+				reset = time.Unix(int64(v), 0).UTC().Format(time.RFC3339)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t-\t%s\t%s\t%s\n", card, w.name, left, reset)
+	}
 }
 
 func valueOr(v any, empty string) any {
