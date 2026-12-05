@@ -21,7 +21,7 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 | `cooling_down` | Upstream returned 429 or exhausted balance (`retry_after` set) | Traffic automatically fails over to other route-group members; top up provider if balance exhausted |
 | `credentials_outdated` | Upstream rejected stored API key | Replace key with `agentslot instances set-key ins_...` |
 | `network_error` | Egress cannot reach upstream | Platform auto-alerts and recovers; traffic fails over if backup instances exist |
-| `suspended_overdue` | The instance's seat ended and was not renewed within the grace period, or the bridge count is above the allowance | Renew with `agentslot instances renew ins_...`, or delete excess bridges |
+| `suspended_overdue` | The instance's seat ended and was not renewed within the grace period, or the number of self-hosted instances is above the allowance | Renew with `agentslot instances renew ins_...`, or delete excess bridges |
 
 ## Control Plane Errors (`https://app.agentslot.ai/api/*`)
 

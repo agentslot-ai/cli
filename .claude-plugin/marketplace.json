@@ -5,13 +5,13 @@
     "email": "support@agentslot.ai"
   },
   "metadata": {
-    "description": "Official AgentSlot Agent Skills for understanding, configuring, and operating AgentSlot isolated BYOK slots, local bridges, and unified multi-protocol inference gateway.",
+    "description": "Official AgentSlot Agent Skills for understanding, configuring, and operating AgentSlot isolated BYOK slots, self-hosted instances, and unified multi-protocol inference gateway.",
     "version": "1.0.0"
   },
   "plugins": [
     {
       "name": "agentslot",
-      "description": "Install and use the agentslot CLI, connect Claude Code / Codex / Cursor / OpenCode / SDKs, manage cloud slots and local bridges, and troubleshoot gateway errors.",
+      "description": "Install and use the agentslot CLI, connect Claude Code / Codex / Cursor / OpenCode / SDKs, manage cloud slots and self-hosted instances, and troubleshoot gateway errors.",
       "source": "./skills/agentslot",
       "strict": false,
       "skills": [
