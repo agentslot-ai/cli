@@ -80,6 +80,7 @@ agentslot overview --json           # Alias: agentslot status --json
 agentslot regions list --json
 agentslot connectors list --json
 agentslot usage --window 24h --json
+agentslot routes live --json                                    # Requests being routed now and those finished in the last ten minutes
 agentslot billing get --json                                    # Unused seats, instance seats, payment networks
 agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json
 agentslot billing checkout --tier basic --units 2 --method card --json
@@ -91,17 +92,19 @@ agentslot settings get --json
 agentslot settings update --workspace-name "Acme Eng" --email-notifications true --json
 ```
 
+Usage counts each request once by how it ended: answered, failed (`errors`, keyed by the vendor's error type such as `rate_limit_error`, else `http_<status>`) or canceled by its client. A try that failed before another account took over counts for its tokens only, and requests the gateway refused before forwarding are not counted. `cache_hit_rate` is cache read tokens over the whole prompt (input, cache read and cache write tokens). `--window` is `1h`, `24h`, `7d`, `30d` or `all` (everything since the first request). `routes live` reports `state` (`live`, `connecting`, `not_ready`, `unsupported`), the number of requests going now, and each route's phase (`started`, `attempt`, `responding`, `attempt_done`, `done`, `dropped`), tries, instance, model, status and timings.
+
 Seats are sold as one-month units per tier, without a city, and stay available until used. Creating a Pro or Basic instance redeems one unused seat of its tier; the month starts at that moment and the seat stays with the instance. Nothing renews automatically.
 
 A stablecoin checkout returns an address and an exact amount. The transfer spends the user's money: never send it, or choose the number of seats, without the user's explicit instruction.
 
-### Hosted Cloud & Local Bridge Instances
+### Hosted Cloud & Self-hosted Instances
 
 ```bash
 agentslot instances list --json
 agentslot instances get ins_... --json
 
-# Create a free/bonus local bridge instance (returns one-time bridge token & command)
+# Create a free/bonus self-hosted instance (returns one-time bridge token & command)
 agentslot instances create --tier bridge --alias local-ollama --json
 
 # Create a cloud instance in a specific city region and wait until ready for credentials
@@ -129,7 +132,13 @@ agentslot instances rebuild ins_... --yes --json
 
 agentslot instances usage ins_... --window 24h --json
 
-# Local bridges only: rotate the token, or delete the bridge. Cloud instances cannot be deleted
+# What is left of the account or key the instance holds, one card per account with every limit the vendor reports;
+# --refresh reads it again from the vendor (at most once in 30 seconds), --history lists the readings kept per limit
+agentslot instances quotas ins_... --json
+agentslot instances quotas ins_... --refresh --json
+agentslot instances quotas ins_... --history --days 7 --json
+
+# Self-hosted instances only: rotate the token, or delete the instance. Cloud instances cannot be deleted
 agentslot instances bridge-rotate ins_... --json
 agentslot instances delete ins_... --yes
 ```

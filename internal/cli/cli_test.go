@@ -510,3 +510,120 @@ func TestAccessPointForInstance(t *testing.T) {
 		t.Fatalf("create with two targets: code=%d, want usage error", code)
 	}
 }
+
+func TestInstanceQuotas(t *testing.T) {
+	var asked []string
+	card := map[string]any{"provider": "claude", "name": "Claude Code", "user": "je***@example.com",
+		"windows": []any{map[string]any{"name": "5 hours", "used": 42.0, "resetsAt": "2026-12-04T12:00:00Z"}, map[string]any{"name": "note", "text": true}}}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/api/v1/instances/ins_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_1", "quotas": []any{card}})
+		case "/api/v1/instances/ins_1/quotas/refresh":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []any{card}})
+		case "/api/v1/instances/ins_1/quotas/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []any{map[string]any{"provider": "claude", "user": "je***@example.com",
+				"lines": []any{map[string]any{"name": "5 hours", "points": []any{map[string]any{"at": "2026-12-04T08:00:00Z", "left": 90}}}}}}})
+		case "/api/v1/instances/ins_2/quotas/refresh":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "instance_not_ready", "message": "not running"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+	run := func(args ...string) (int, string, string) {
+		return runCLI(t, baseIO, append(append([]string{"instances", "quotas"}, args...), auth...)...)
+	}
+
+	code, out, errOut := run("ins_1")
+	if code != cli.ExitOK || !strings.Contains(out, "Claude Code") || !strings.Contains(out, "58%") || strings.Contains(out, "note") {
+		t.Fatalf("cards: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, _ = run("ins_1", "--refresh", "--json")
+	var list struct {
+		Object string           `json:"object"`
+		Data   []map[string]any `json:"data"`
+	}
+	if code != cli.ExitOK || json.Unmarshal([]byte(out), &list) != nil || list.Object != "list" || len(list.Data) != 1 || list.Data[0]["user"] != "je***@example.com" {
+		t.Fatalf("refresh: code=%d out=%q", code, out)
+	}
+	if code, out, _ = run("ins_1", "--history", "--days", "3"); code != cli.ExitOK || !strings.Contains(out, "90%") {
+		t.Fatalf("history: code=%d out=%q", code, out)
+	}
+	want := []string{"GET /api/v1/instances/ins_1", "POST /api/v1/instances/ins_1/quotas/refresh", "GET /api/v1/instances/ins_1/quotas/history?days=3"}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked %q", asked)
+	}
+	if code, _, _ = run("ins_1", "--refresh", "--history"); code != cli.ExitUsage {
+		t.Errorf("refresh with history: code=%d", code)
+	}
+	if code, _, _ = run("ins_1", "--history", "--days", "90"); code != cli.ExitUsage {
+		t.Errorf("days out of range: code=%d", code)
+	}
+	if code, _, _ = run("ins_2", "--refresh"); code != cli.ExitConflict {
+		t.Errorf("not running: code=%d", code)
+	}
+}
+
+func TestRoutesLive(t *testing.T) {
+	state := "live"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/routes/live" || r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "active": 1, "routes": []any{
+			map[string]any{"id": "b", "started_at": "2026-12-04T10:00:05Z", "instance_id": "ins_2", "model": "m2", "attempt": 2, "fallback": true, "phase": "attempt", "failed": false},
+			map[string]any{"id": "a", "started_at": "2026-12-04T10:00:00Z", "instance_id": "ins_1", "model": "m1", "attempt": 1, "fallback": false, "phase": "done",
+				"status": 200, "failed": false, "ttft_ms": 300, "duration_ms": 900, "finished_at": "2026-12-04T10:00:01Z"},
+		}})
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+
+	code, out, errOut := runCLI(t, baseIO, append([]string{"routes", "live"}, auth...)...)
+	if code != cli.ExitOK || !strings.Contains(out, "1 going") || !strings.Contains(out, "ins_2") || !strings.Contains(out, "300ms") {
+		t.Fatalf("routes live: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, _ = runCLI(t, baseIO, append([]string{"routes", "live", "--json"}, auth...)...)
+	var got struct {
+		Routes []map[string]any `json:"routes"`
+	}
+	if code != cli.ExitOK || json.Unmarshal([]byte(out), &got) != nil || len(got.Routes) != 2 {
+		t.Fatalf("routes live --json: code=%d out=%q", code, out)
+	}
+	state = "unsupported"
+	if code, out, _ = runCLI(t, baseIO, append([]string{"routes", "live"}, auth...)...); code != cli.ExitOK || !strings.Contains(out, "not supported") {
+		t.Fatalf("unsupported relay: code=%d out=%q", code, out)
+	}
+	if code, _, _ = runCLI(t, baseIO, append([]string{"routes", "dead"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("unknown subcommand: code=%d", code)
+	}
+}
+
+func TestUsageWindows(t *testing.T) {
+	var asked []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RequestURI())
+		_ = json.NewEncoder(w).Encode(map[string]any{"window": r.URL.Query().Get("window"), "totals": map[string]any{"requests": 3, "successes": 3, "canceled": 0}})
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+	for _, w := range []string{"30d", "all"} {
+		if code, out, errOut := runCLI(t, baseIO, append([]string{"usage", "--window", w}, auth...)...); code != cli.ExitOK || !strings.Contains(out, "Usage ("+w+")") {
+			t.Fatalf("usage --window %s: code=%d out=%q err=%q", w, code, out, errOut)
+		}
+	}
+	if code, _, _ := runCLI(t, baseIO, append([]string{"usage", "--window", "1y"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("usage --window 1y: code=%d, want usage error", code)
+	}
+	if strings.Join(asked, " ") != "/api/v1/usage?window=30d /api/v1/usage?window=all" {
+		t.Errorf("asked %q", asked)
+	}
+}

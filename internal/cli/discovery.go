@@ -18,7 +18,7 @@ func (a *App) cmdInfo(args []string) error {
 	}
 	payload := map[string]any{
 		"product":     "AgentSlot",
-		"positioning": "Isolated BYOK cloud hosting for your official AI API keys with fixed city static outbound IPs, free local bridges, and one unified multi-protocol inference gateway.",
+		"positioning": "Isolated BYOK cloud hosting for your official AI API keys with fixed city static outbound IPs, free self-hosted instances, and one unified multi-protocol inference gateway.",
 		"compliance":  "AgentSlot does not sell or resell AI models, tokens, or third-party subscriptions. Fees cover isolated container runtime, static outbound IP, and gateway infrastructure only. Prompts and responses are never stored.",
 		"urls": map[string]string{
 			"site":             DefaultSiteURL,
@@ -39,7 +39,7 @@ func (a *App) cmdInfo(args []string) error {
 		"token_prefixes": map[string]string{
 			"asl_":  "Gateway Access Point token (for api.agentslot.dev)",
 			"aslp_": "Control Plane Personal API Token (for app.agentslot.ai/api/v1/*)",
-			"aslb_": "Local Bridge tunnel token (for agentslot-bridge)",
+			"aslb_": "Self-hosted tunnel token (for agentslot-bridge)",
 		},
 		"plans": plans,
 	}
@@ -67,14 +67,14 @@ Inference Protocols:
   GET  /v1/models                  Model list (auto-selects Anthropic or OpenAI format)
 
 Tiers & Capacity (USD / month, BYOK — never includes model usage):
-  Free Bridge : $0  (%d free local bridge slots per account, +%d/Basic seat, +%d/Pro seat)
+  Self-hosted : $0  (%d free self-hosted slots per account, +%d/Basic seat, +%d/Pro seat)
   Basic Seat  : $%d / instance / month (isolated container, encrypted vault, shared static IP)
   Pro Seat    : $%d / instance / month (isolated container, encrypted vault, 1:1 dedicated static IP)
 
 Token Prefixes:
   asl_...   Gateway Access Point token (AGENTSLOT_API_KEY)
   aslp_...  Control Plane Personal API Token (AGENTSLOT_TOKEN)
-  aslb_...  Local Bridge tunnel token (AGENTSLOT_BRIDGE_TOKEN)
+  aslb_...  Self-hosted tunnel token (AGENTSLOT_BRIDGE_TOKEN)
 
 Next steps:
   agentslot skill install          Install AgentSlot Skill into Claude Code / Codex / Cursor / OpenCode
@@ -107,7 +107,7 @@ func (a *App) cmdGuide(args []string) error {
 		},
 		{
 			"step":     3,
-			"title":    "Create a free local bridge or cloud BYOK instance",
+			"title":    "Create a free self-hosted or cloud BYOK instance",
 			"commands": []string{
 				"agentslot instances create --tier bridge --alias local-ollama --json",
 				"agentslot instances create --tier pro --region us-west --alias anthropic-main --json",
@@ -242,10 +242,11 @@ func (a *App) cmdSchema(args []string) error {
 			{Name: "overview", Summary: "Workspace seat quotas, onboarding checklist, alerts, and banners", Auth: "management_token"},
 			{Name: "regions", Summary: "List sellable city regions, stock, and seat usage", Auth: "management_token", Subcommands: []string{"list"}},
 			{Name: "connectors", Summary: "List supported connector types", Auth: "management_token", Subcommands: []string{"list"}},
-			{Name: "instances", Summary: "Create (redeeming a one-month seat), inspect, wait, set-key, renew, refresh, rebuild and rotate bridge instances; delete local bridges", Auth: "management_token", Subcommands: []string{"list", "get", "create", "update", "renew", "refresh", "rebuild", "delete", "providers", "wait", "usage", "set-key", "bridge-rotate"}, Examples: []string{"agentslot instances renew ins_... --months 1 --json"}},
+			{Name: "instances", Summary: "Create (redeeming a one-month seat), inspect, wait, set-key, renew, refresh, rebuild and rotate self-hosted instances; read their quotas; delete self-hosted instances", Auth: "management_token", Subcommands: []string{"list", "get", "create", "update", "renew", "refresh", "rebuild", "delete", "providers", "wait", "usage", "quotas", "set-key", "bridge-rotate"}, Examples: []string{"agentslot instances renew ins_... --months 1 --json", "agentslot instances quotas ins_... --refresh --json"}},
 			{Name: "route-groups", Summary: "Manage multi-instance failover route groups", Auth: "management_token", Subcommands: []string{"list", "create", "update", "delete"}},
 			{Name: "access-points", Summary: "Manage gateway access points (asl_...)", Auth: "management_token", Subcommands: []string{"list", "create", "update", "reveal", "rotate", "revoke", "usage"}},
-			{Name: "usage", Summary: "Account-wide gateway request and token usage metrics", Auth: "management_token"},
+			{Name: "usage", Summary: "Account-wide gateway request and token usage metrics, each request counted once by how it ended", Auth: "management_token"},
+			{Name: "routes", Summary: "The requests the gateway is routing now and those it finished in the last ten minutes", Auth: "management_token", Subcommands: []string{"live"}, Examples: []string{"agentslot routes live --json"}},
 			{Name: "billing", Summary: "Inspect unused one-month seats and instance seats, buy seats with stablecoins or card, or follow an order", Auth: "management_token", Subcommands: []string{"get", "checkout", "order"}, Examples: []string{"agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json"}},
 			{Name: "notifications", Summary: "List account notifications or mark all as read", Auth: "management_token", Subcommands: []string{"list", "read"}},
 			{Name: "settings", Summary: "View or update workspace name and email notification preference", Auth: "management_token", Subcommands: []string{"get", "update"}},

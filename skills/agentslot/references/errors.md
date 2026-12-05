@@ -35,7 +35,7 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 | `503` | `no_capacity` | The city is out of stock for a new instance. Choose another city from `agentslot regions list --json` or try again later; no seat was used |
 | `409` | `region_not_sellable` | The city is closed for new instances. Choose another city |
 | `409` | `not_deletable` | Cloud instances stay with their seat. Use `agentslot instances refresh ins_... --yes` to start over |
-| `409` | `not_refreshable` | The instance is still starting, is being removed, or is a local bridge |
+| `409` | `not_refreshable` | The instance is still starting, is being removed, or is a self-hosted instance |
 | `429` | `rebuild_limited` | An instance can be refreshed or rebuilt once every 24 hours |
 | `409` | `no_seat_to_renew` / `seat_ended` | The instance holds no seat, or its seat has ended for good. Create a new instance instead |
 | `400` | `invalid_network` | The network or token is not accepted. `agentslot billing get --json` lists the accepted ones |

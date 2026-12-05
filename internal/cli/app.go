@@ -266,6 +266,8 @@ func (a *App) dispatch(ctx context.Context, args []string) error {
 		return a.cmdAccessPoints(ctx, sub)
 	case "usage":
 		return a.cmdUsage(ctx, sub)
+	case "routes":
+		return a.cmdRoutes(ctx, sub)
 	case "billing":
 		return a.cmdBilling(ctx, sub)
 	case "notifications":
@@ -350,10 +352,11 @@ Control Plane Management (requires 'agentslot auth login' or AGENTSLOT_TOKEN):
   overview        Show workspace seat quotas, onboarding progress, and alerts (alias: status)
   regions         List sellable city regions, inventory stock, and seat quotas
   connectors      List supported connector types
-  instances       Manage cloud instances and local bridges (create, wait, set-key, bridge-rotate)
+  instances       Manage cloud and self-hosted instances (create, wait, set-key, bridge-rotate)
   route-groups    Manage multi-instance failover route groups
   access-points   Manage gateway access point tokens (asl_...)
   usage           Inspect workspace request and token metrics
+  routes          Watch requests as the gateway routes them (routes live)
   billing         Inspect one-month seats and buy them with stablecoins or card
   notifications   List or mark account notifications as read
   settings        View or update workspace name and email notification settings

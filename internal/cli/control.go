@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 )
 
@@ -69,7 +70,7 @@ func (a *App) cmdOverview(ctx context.Context, args []string) error {
 	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/overview", nil, &resp); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.IO.Out, "Seats:\n  Pro         : %d / %d used\n  Basic       : %d / %d used\n  Local Bridge: %d / %d used (%d base + %d bonus)\n",
+	fmt.Fprintf(a.IO.Out, "Seats:\n  Pro         : %d / %d used\n  Basic       : %d / %d used\n  Self-hosted : %d / %d used (%d base + %d bonus)\n",
 		resp.Seats.Pro.Used, resp.Seats.Pro.Quota,
 		resp.Seats.Basic.Used, resp.Seats.Basic.Quota,
 		resp.Seats.FreeBridge.Used, resp.Seats.FreeBridge.Quota, resp.Seats.FreeBridge.Base, resp.Seats.FreeBridge.Bonus)
@@ -147,13 +148,17 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
   agentslot instances wait <ins_...> [--timeout 120s] [--interval 2s] [--state awaiting_credentials|ready] [--json]
   agentslot instances set-key <ins_...> [--provider <id>] [--base-url <url>] (--api-key-env <VAR> | --api-key-stdin) [--test-only] [--json]
   agentslot instances bridge-rotate <ins_...> [--yes] [--json]
-  agentslot instances usage <ins_...> [--window 1h|24h|7d] [--json]
+  agentslot instances usage <ins_...> [--window 1h|24h|7d|30d|all] [--json]
+  agentslot instances quotas <ins_...> [--refresh | --history [--days 7]] [--json]
 
 A pro or basic instance redeems one unused one-month seat of its tier when it is created; its seat
 starts then and stays with the instance. renew extends the seat with unused seats, one month each.
 refresh erases the instance's credentials, sign-in and data and brings it up again with the same
 outbound IP. Cloud instances cannot be deleted; they end when their seat expires. delete applies to
-local bridge instances.`)
+self-hosted instances. quotas shows what is left of the account or key the instance holds, for every
+limit the vendor reports: --refresh reads it again from the vendor (at most once in 30 seconds),
+--history lists the readings kept of each limit since the instance last started. --json prints the
+cards as the API returns them.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -172,7 +177,7 @@ local bridge instances.`)
 		}
 		list, _ := raw["instances"].([]any)
 		if len(list) == 0 {
-			fmt.Fprintln(a.IO.Out, "No instances found. Create a free local bridge or cloud instance with 'agentslot instances create'.")
+			fmt.Fprintln(a.IO.Out, "No instances found. Create a free self-hosted or cloud instance with 'agentslot instances create'.")
 			return nil
 		}
 		tw := a.newTabWriter()
@@ -328,7 +333,7 @@ local bridge instances.`)
 			return usageErr("instance ID is required", "Usage: agentslot instances delete ins_... --yes")
 		}
 		id := args[1]
-		if err := a.requireConfirmation("permanently delete local bridge instance " + id); err != nil {
+		if err := a.requireConfirmation("permanently delete self-hosted instance " + id); err != nil {
 			return err
 		}
 		if _, err := cc.Do(ctx, http.MethodDelete, "/api/v1/instances/"+url.PathEscape(id), nil, nil); err != nil {
@@ -500,7 +505,7 @@ local bridge instances.`)
 			return usageErr("instance ID is required", "Usage: agentslot instances bridge-rotate ins_... --yes")
 		}
 		id := args[1]
-		if err := a.requireConfirmation("rotate local bridge token for " + id); err != nil {
+		if err := a.requireConfirmation("rotate self-hosted bridge token for " + id); err != nil {
 			return err
 		}
 		var raw map[string]any
@@ -523,9 +528,109 @@ local bridge instances.`)
 		}
 		return a.fetchUsage(ctx, cc, "/api/v1/instances/"+url.PathEscape(args[1])+"/usage", args[2:])
 
+	case "quotas":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances quotas ins_... [--refresh | --history [--days 7]]")
+		}
+		return a.instanceQuotas(ctx, cc, args[1], args[2:])
+
 	default:
 		return usageErr(fmt.Sprintf("unknown instances subcommand %q", args[0]), "Run 'agentslot instances --help'.")
 	}
+}
+
+// instanceQuotas prints an instance's quota cards, their refresh or their history. The control
+// plane answers each in Magpie's own form, {"object":"list","data":[...]}.
+func (a *App) instanceQuotas(ctx context.Context, cc *ControlClient, id string, args []string) error {
+	fsFlags := flag.NewFlagSet("instances quotas", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	refresh := fsFlags.Bool("refresh", false, "Read the quotas again from the vendor")
+	history := fsFlags.Bool("history", false, "List the readings kept of each limit")
+	days := fsFlags.Int("days", 7, "Days of history, 1 to 30")
+	hint := "Usage: agentslot instances quotas ins_... [--refresh | --history [--days 7]]"
+	if err := fsFlags.Parse(args); err != nil {
+		return usageErr(err.Error(), hint)
+	}
+	if *refresh && *history {
+		return usageErr("--refresh and --history cannot be combined", hint)
+	}
+	if *days < 1 || *days > 30 {
+		return usageErr(fmt.Sprintf("invalid --days %d", *days), "Use a whole number from 1 to 30.")
+	}
+	base := "/api/v1/instances/" + url.PathEscape(id)
+	var list struct {
+		Object string           `json:"object"`
+		Data   []map[string]any `json:"data"`
+	}
+	switch {
+	case *refresh:
+		if _, err := cc.Do(ctx, http.MethodPost, base+"/quotas/refresh", nil, &list); err != nil {
+			return err
+		}
+	case *history:
+		if _, err := cc.Do(ctx, http.MethodGet, base+"/quotas/history?days="+strconv.Itoa(*days), nil, &list); err != nil {
+			return err
+		}
+	default:
+		var detail struct {
+			Quotas []map[string]any `json:"quotas"`
+		}
+		if _, err := cc.Do(ctx, http.MethodGet, base, nil, &detail); err != nil {
+			return err
+		}
+		list.Object, list.Data = "list", detail.Quotas
+	}
+	if list.Data == nil {
+		list.Data = []map[string]any{}
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(map[string]any{"object": "list", "data": list.Data})
+	}
+	tw := a.newTabWriter()
+	if *history {
+		fmt.Fprintln(tw, "PROVIDER\tACCOUNT\tLIMIT\tREADINGS\tLAST READ\tLEFT")
+		for _, h := range list.Data {
+			lines, _ := h["lines"].([]any)
+			for _, item := range lines {
+				line, _ := item.(map[string]any)
+				points, _ := line["points"].([]any)
+				last, left := "-", "-"
+				if len(points) > 0 {
+					p, _ := points[len(points)-1].(map[string]any)
+					last, left = fmt.Sprint(p["at"]), fmt.Sprintf("%v%%", p["left"])
+				}
+				fmt.Fprintf(tw, "%v\t%v\t%v\t%d\t%s\t%s\n", h["provider"], h["user"], line["name"], len(points), last, left)
+			}
+		}
+		return tw.Flush()
+	}
+	fmt.Fprintln(tw, "CARD\tACCOUNT\tLIMIT\tLEFT\tRESETS")
+	for _, c := range list.Data {
+		windows, _ := c["windows"].([]any)
+		if balance, _ := c["balance"].(string); balance != "" {
+			fmt.Fprintf(tw, "%v\t%v\tbalance\t%s\t-\n", c["name"], valueOr(c["user"], "-"), balance)
+		}
+		for _, item := range windows {
+			w, _ := item.(map[string]any)
+			if text, _ := w["text"].(bool); text {
+				continue
+			}
+			left := "unlimited"
+			if unlimited, _ := w["unlimited"].(bool); !unlimited {
+				used, _ := w["used"].(float64)
+				left = fmt.Sprintf("%.0f%%", 100-min(max(used, 0), 100))
+			}
+			fmt.Fprintf(tw, "%v\t%v\t%v\t%s\t%v\n", c["name"], valueOr(c["user"], "-"), w["name"], left, valueOr(w["resetsAt"], "-"))
+		}
+	}
+	return tw.Flush()
+}
+
+func valueOr(v any, empty string) any {
+	if s, ok := v.(string); !ok || s == "" {
+		return empty
+	}
+	return v
 }
 
 func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
@@ -662,7 +767,7 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
   agentslot access-points reveal <acp_...> [--save-key] [--json] [-q]
   agentslot access-points rotate <acp_...> [--yes] [--save-key] [--json] [-q]
   agentslot access-points revoke <acp_...> [--yes]
-  agentslot access-points usage <acp_...> [--window 1h|24h|7d] [--json]`)
+  agentslot access-points usage <acp_...> [--window 1h|24h|7d|30d|all] [--json]`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -865,7 +970,7 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
 
 func (a *App) cmdUsage(ctx context.Context, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.IO.Out, "Usage: agentslot usage [--window 1h|24h|7d] [--json]")
+		fmt.Fprintln(a.IO.Out, "Usage: agentslot usage [--window 1h|24h|7d|30d|all] [--json]")
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -878,12 +983,14 @@ func (a *App) cmdUsage(ctx context.Context, args []string) error {
 func (a *App) fetchUsage(ctx context.Context, cc *ControlClient, path string, args []string) error {
 	fsFlags := flag.NewFlagSet("usage", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
-	window := fsFlags.String("window", "24h", "Time window: 1h, 24h, or 7d")
+	window := fsFlags.String("window", "24h", "Time window: 1h, 24h, 7d, 30d, or all")
 	if err := fsFlags.Parse(args); err != nil {
-		return usageErr(err.Error(), "Use --window 1h, 24h, or 7d.")
+		return usageErr(err.Error(), "Use --window 1h, 24h, 7d, 30d, or all.")
 	}
-	if *window != "1h" && *window != "24h" && *window != "7d" {
-		return usageErr(fmt.Sprintf("invalid --window %q", *window), "Use 1h, 24h, or 7d.")
+	switch *window {
+	case "1h", "24h", "7d", "30d", "all":
+	default:
+		return usageErr(fmt.Sprintf("invalid --window %q", *window), "Use 1h, 24h, 7d, 30d, or all.")
 	}
 	var raw map[string]any
 	if _, err := cc.Do(ctx, http.MethodGet, path+"?window="+url.QueryEscape(*window), nil, &raw); err != nil {
@@ -893,9 +1000,80 @@ func (a *App) fetchUsage(ctx context.Context, cc *ControlClient, path string, ar
 		return a.writeJSON(raw)
 	}
 	totals, _ := raw["totals"].(map[string]any)
-	fmt.Fprintf(a.IO.Out, "Usage (%s):\n  Requests   : %v (%v succeeded)\n  Input Tok  : %v\n  Output Tok : %v\n  Cache Read : %v\n",
-		*window, totals["requests"], totals["successes"], totals["input_tokens"], totals["output_tokens"], totals["cache_read_tokens"])
+	hit := "-"
+	if rate, ok := totals["cache_hit_rate"].(float64); ok {
+		hit = fmt.Sprintf("%.1f%%", rate*100)
+	}
+	fmt.Fprintf(a.IO.Out, "Usage (%s):\n  Requests   : %v (%v succeeded, %v canceled)\n  Input Tok  : %v\n  Output Tok : %v\n  Cache Read : %v (hit rate %s)\n",
+		*window, totals["requests"], totals["successes"], totals["canceled"], totals["input_tokens"], totals["output_tokens"], totals["cache_read_tokens"], hit)
 	return nil
+}
+
+func (a *App) cmdRoutes(ctx context.Context, args []string) error {
+	if len(args) == 0 || hasHelpFlag(args[:1]) {
+		fmt.Fprintln(a.IO.Out, `Usage: agentslot routes live [--json]
+
+Shows the requests the gateway is routing now and those it finished in the last ten
+minutes: each request's phase, tries, the instance its last try went to, and its timings.`)
+		return nil
+	}
+	if args[0] != "live" {
+		return usageErr(fmt.Sprintf("unknown routes subcommand %q", args[0]), "Run 'agentslot routes --help'.")
+	}
+	if len(args) > 1 {
+		return usageErr(fmt.Sprintf("unexpected argument %q", args[1]), "Run 'agentslot routes --help'.")
+	}
+	cc, err := a.controlClient(true)
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/routes/live", nil, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	switch raw["state"] {
+	case "not_ready":
+		fmt.Fprintln(a.IO.Out, "Live routes are not available yet: create a managed instance and sign it in.")
+		return nil
+	case "unsupported":
+		fmt.Fprintln(a.IO.Out, "Live routes are not supported in this workspace yet.")
+		return nil
+	}
+	routes, _ := raw["routes"].([]any)
+	fmt.Fprintf(a.IO.Out, "Live routes (%v going, state %v):\n", raw["active"], raw["state"])
+	if len(routes) == 0 {
+		fmt.Fprintln(a.IO.Out, "  No requests in the last ten minutes.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(a.IO.Out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  STARTED\tPHASE\tTRY\tINSTANCE\tMODEL\tSTATUS\tTTFT\tDURATION")
+	for _, item := range routes {
+		r, _ := item.(map[string]any)
+		started, _ := r["started_at"].(string)
+		if t, err := time.Parse(time.RFC3339Nano, started); err == nil {
+			started = t.Local().Format("15:04:05")
+		}
+		fmt.Fprintf(tw, "  %s\t%v\t%v\t%v\t%v\t%v\t%s\t%s\n", started, r["phase"], r["attempt"], orDash(r["instance_id"]), orDash(r["model"]),
+			orDash(r["status"]), msOrDash(r["ttft_ms"]), msOrDash(r["duration_ms"]))
+	}
+	return tw.Flush()
+}
+
+func orDash(v any) any {
+	if v == nil || v == "" {
+		return "-"
+	}
+	return v
+}
+
+func msOrDash(v any) string {
+	if ms, ok := v.(float64); ok && ms > 0 {
+		return fmt.Sprintf("%.0fms", ms)
+	}
+	return "-"
 }
 
 func (a *App) cmdBilling(ctx context.Context, args []string) error {
