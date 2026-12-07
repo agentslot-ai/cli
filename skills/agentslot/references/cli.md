@@ -86,6 +86,7 @@ agentslot billing checkout --tier pro --units 1 --method crypto --network tron -
 agentslot billing checkout --tier basic --units 2 --method card --json
 agentslot billing checkout --instance ins_... --units 3 --json   # The bought months renew this instance once paid
 agentslot billing order chk_... --json                          # Payment progress of an order
+printf '%s' "$CODE" | agentslot billing redeem --code-stdin --json   # Redeem a redemption code for seats
 agentslot notifications list --json
 agentslot notifications read
 agentslot settings get --json
@@ -95,6 +96,8 @@ agentslot settings update --workspace-name "Acme Eng" --email-notifications true
 Usage counts each request once by how it ended: answered, failed (`errors`, keyed by the vendor's error type such as `rate_limit_error`, on VM2API instances VM2API's own error class such as `rate_limit` or `unavailable`, else `http_<status>`) or canceled by its client. A try that failed before another account took over counts for its tokens only, and requests the gateway refused before forwarding are not counted. `cache_hit_rate` is cache read tokens over the whole prompt (input, cache read and cache write tokens). `--window` is `1h`, `24h`, `7d`, `30d` or `all` (everything since the first request). `routes live` reports `state` (`live`, `connecting`, `not_ready`, `unsupported`), the number of requests going now, and each route's phase (`started`, `attempt`, `responding`, `attempt_done`, `done`, `dropped`), tries, instance, model, status and timings.
 
 Seats are sold as one-month units per tier, without a city, and stay available until used. Creating a Pro or Basic instance redeems one unused seat of its tier; the month starts at that moment and the seat stays with the instance. Nothing renews automatically.
+
+A redemption code gives the workspace one-month seats of the code's tier, which work like bought seats; letter case, spaces and hyphens in the code are ignored, and a workspace redeems at most one code of the same offer. Owners and admins only. Redeem a code only when the user supplies it.
 
 A stablecoin checkout returns an address and an exact amount. The transfer spends the user's money: never send it, or choose the number of seats, without the user's explicit instruction.
 

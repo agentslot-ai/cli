@@ -116,7 +116,7 @@ agentslot setup claude-code --write
 | `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Multi-instance failover route groups |
 | `agentslot access-points <list\|create\|update\|reveal\|rotate\|revoke\|usage>` | `aslp_...` | Gateway access points (`asl_...`) |
 | `agentslot usage` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics |
-| `agentslot billing <get\|checkout\|order>` | `aslp_...` | Inspect seats, buy one-month seats with stablecoins or card, and follow a payment |
+| `agentslot billing <get\|checkout\|order\|redeem>` | `aslp_...` | Inspect seats, buy one-month seats with stablecoins or card, follow a payment, or redeem a code for seats |
 | `agentslot notifications <list\|read>` | `aslp_...` | Workspace notifications |
 | `agentslot settings <get\|update>` | `aslp_...` | Workspace name and email notification preferences |
 

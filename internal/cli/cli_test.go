@@ -365,6 +365,7 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 	var checkout map[string]any
 	var renewMonths float64
 	var refreshed bool
+	var redeemedCode string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/checkouts":
@@ -384,6 +385,17 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 			refreshed = true
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_a", "display_state": "awaiting_credentials"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/redemptions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			redeemedCode, _ = body["code"].(string)
+			if redeemedCode == "USED-CODE" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "redemption_used_up", "message": "Used up."}})
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "rdm_1", "tier": "basic", "units": 3, "code_hint": "F2HN", "redeemed_at": "2026-12-04T10:00:00Z"})
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/instances/ins_a":
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_deletable", "message": "Cloud instances stay with their seat."}})
@@ -403,6 +415,21 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 	}
 	if code, _, _ = runCLI(t, baseIO, append([]string{"billing", "checkout", "--tier", "pro", "--method", "paypal"}, auth...)...); code != cli.ExitUsage {
 		t.Fatalf("unknown method: code=%d, want usage error", code)
+	}
+
+	// A redemption code is read from stdin as well as from the argument list.
+	stdinIO := baseIO
+	stdinIO.In = strings.NewReader("k7qm-3xtr-9bwa-f2hn\n")
+	code, out, errOut = runCLI(t, stdinIO, append([]string{"billing", "redeem", "--code-stdin"}, auth...)...)
+	if code != cli.ExitOK || redeemedCode != "k7qm-3xtr-9bwa-f2hn" || !strings.Contains(out, "3 one-month basic seat(s)") {
+		t.Fatalf("billing redeem: code=%d sent=%q out=%q err=%q", code, redeemedCode, out, errOut)
+	}
+	code, _, errOut = runCLI(t, baseIO, append([]string{"billing", "redeem", "USED-CODE", "--json"}, auth...)...)
+	if code != cli.ExitConflict || !strings.Contains(errOut, "redemption_used_up") {
+		t.Fatalf("billing redeem a used code: code=%d err=%q", code, errOut)
+	}
+	if code, _, _ = runCLI(t, baseIO, append([]string{"billing", "redeem"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("billing redeem without a code: code=%d, want usage error", code)
 	}
 
 	code, out, errOut = runCLI(t, baseIO, append([]string{"instances", "renew", "ins_a", "--months", "2"}, auth...)...)

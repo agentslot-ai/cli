@@ -247,7 +247,7 @@ func (a *App) cmdSchema(args []string) error {
 			{Name: "access-points", Summary: "Manage gateway access points (asl_...)", Auth: "management_token", Subcommands: []string{"list", "create", "update", "reveal", "rotate", "revoke", "usage"}},
 			{Name: "usage", Summary: "Account-wide gateway request and token usage metrics, each request counted once by how it ended", Auth: "management_token"},
 			{Name: "routes", Summary: "The requests the gateway is routing now and those it finished in the last ten minutes", Auth: "management_token", Subcommands: []string{"live"}, Examples: []string{"agentslot routes live --json"}},
-			{Name: "billing", Summary: "Inspect unused one-month seats and instance seats, buy seats with stablecoins or card, or follow an order", Auth: "management_token", Subcommands: []string{"get", "checkout", "order"}, Examples: []string{"agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json"}},
+			{Name: "billing", Summary: "Inspect unused one-month seats and instance seats, buy seats with stablecoins or card, follow an order, or redeem a redemption code for seats", Auth: "management_token", Subcommands: []string{"get", "checkout", "order", "redeem"}, Examples: []string{"agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json", "printf '%s' \"$CODE\" | agentslot billing redeem --code-stdin --json"}},
 			{Name: "notifications", Summary: "List account notifications or mark all as read", Auth: "management_token", Subcommands: []string{"list", "read"}},
 			{Name: "settings", Summary: "View or update workspace name and email notification preference", Auth: "management_token", Subcommands: []string{"get", "update"}},
 		},

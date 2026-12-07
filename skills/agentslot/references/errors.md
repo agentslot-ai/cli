@@ -41,5 +41,9 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 | `400` | `invalid_network` | The network or token is not accepted. `agentslot billing get --json` lists the accepted ones |
 | `503` | `checkout_unavailable` | The payment method is not available right now. Try the other one |
 | `429` | `too_many_checkouts` | Too many seat checkouts left unpaid within 24 hours. Pay an open checkout or try again later |
+| `404` | `redemption_not_found` | No redemption code matches. Check the code with the user |
+| `410` | `redemption_expired` | The redemption code has expired or has been withdrawn |
+| `409` | `redemption_used_up` / `redemption_already_redeemed` | The code has been redeemed as many times as allowed, or the workspace already redeemed a code of the same offer |
+| `429` | `redemption_rate_limited` | Ten codes could not be redeemed within the last hour. Try again later |
 | `409` | `not_ready` | Instance container is still starting; run `agentslot instances wait ins_...` |
 | `422` | `credential_rejected` / `rate_limited` / `upstream_unreachable` | Upstream provider rejected the key or probe during `set-key`; check provider ID, key scope, and base URL |

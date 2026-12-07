@@ -1121,11 +1121,16 @@ func (a *App) cmdBilling(ctx context.Context, args []string) error {
   agentslot billing [get] [--json]
   agentslot billing checkout --tier pro|basic [--units 1] [--method crypto|card] [--network <id> --asset <symbol>] [--instance <ins_...>] [--json]
   agentslot billing order <chk_...> [--json]
+  agentslot billing redeem <code> [--json]
+  agentslot billing redeem --code-stdin [--json]
 
 Seats are sold as one-month units, not tied to a city. Creating a pro or basic instance redeems one;
 renewing an instance redeems more. Stablecoins (--method crypto, the default when available) are paid
 to an address derived for the order; billing get lists the accepted networks and tokens. --instance
-renews that instance with the bought months as soon as they are paid.`)
+renews that instance with the bought months as soon as they are paid.
+
+billing redeem redeems a redemption code: the workspace receives the code's one-month seats, which
+work like bought seats. Case, spaces and hyphens in the code are ignored. Owners and admins only.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -1208,8 +1213,41 @@ renews that instance with the bought months as soon as they are paid.`)
 		}
 		return a.printOrder(order)
 
+	case "redeem":
+		fsFlags := flag.NewFlagSet("billing redeem", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		fromStdin := fsFlags.Bool("code-stdin", false, "Read the redemption code from stdin")
+		const usage = "Usage: agentslot billing redeem <code>   or   printf '%s' \"$CODE\" | agentslot billing redeem --code-stdin"
+		if err := fsFlags.Parse(rest); err != nil {
+			return usageErr(err.Error(), usage)
+		}
+		code := strings.Join(fsFlags.Args(), "")
+		if *fromStdin {
+			if code != "" {
+				return usageErr("give the code either as an argument or on stdin, not both", usage)
+			}
+			raw, err := io.ReadAll(io.LimitReader(a.IO.In, 4096))
+			if err != nil {
+				return err
+			}
+			code = strings.TrimSpace(string(raw))
+		}
+		if code == "" {
+			return usageErr("a redemption code is required", usage)
+		}
+		var redeemed map[string]any
+		if _, err := cc.Do(ctx, http.MethodPost, "/api/v1/redemptions", map[string]any{"code": code}, &redeemed); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(redeemed)
+		}
+		fmt.Fprintf(a.IO.Out, "Redeemed: %v one-month %v seat(s) added to the workspace.\n", redeemed["units"], redeemed["tier"])
+		fmt.Fprintln(a.IO.Out, "Create an instance with them, or renew one with: agentslot instances renew <ins_...> --months <n>")
+		return nil
+
 	default:
-		return usageErr(fmt.Sprintf("unknown billing subcommand %q", sub), "Use get, checkout or order.")
+		return usageErr(fmt.Sprintf("unknown billing subcommand %q", sub), "Use get, checkout, order or redeem.")
 	}
 }
 

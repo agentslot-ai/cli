@@ -357,7 +357,7 @@ Control Plane Management (requires 'agentslot auth login' or AGENTSLOT_TOKEN):
   access-points   Manage gateway access point tokens (asl_...)
   usage           Inspect workspace request and token metrics
   routes          Watch requests as the gateway routes them (routes live)
-  billing         Inspect one-month seats and buy them with stablecoins or card
+  billing         Inspect one-month seats, buy them with stablecoins or card, or redeem a code
   notifications   List or mark account notifications as read
   settings        View or update workspace name and email notification settings
 
