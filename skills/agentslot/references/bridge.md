@@ -38,7 +38,33 @@ Windows PowerShell:
 irm https://app.agentslot.ai/downloads/agentslot-bridge/install.ps1 | iex
 ```
 
-### 3. Connect a Local Server or Local API Key
+The installer also registers the **AgentSlot Bridge** app and the `agentslot-bridge://` link handler for the current user (a locally generated app in `~/Applications` on macOS, a Start menu entry and per-user URL protocol on Windows, a desktop entry on Linux). Re-run `agentslot-bridge register-app --api https://app.agentslot.ai` to repair it, or `unregister-app` to remove it.
+
+### 3. Connect from the Console (interactive users)
+
+On the instance page, **Connect this computer** opens `agentslot-bridge://connect?token=aslb_...`. The tool opens a terminal window, shows the instance and workspace owner the token belongs to (from `GET /api/v1/bridge/instance`), and continues only after the user confirms. It then saves the connection, optionally signs in to subscriptions, and registers a background service that resumes at login:
+
+| OS | Service | Log |
+|---|---|---|
+| macOS | LaunchAgent `ai.agentslot.bridge` | `~/Library/Logs/AgentSlot/bridge.log` |
+| Linux | systemd user unit `agentslot-bridge.service` | `~/.local/state/agentslot/bridge.log` |
+| Windows | `AgentSlot Bridge` entry under the user's Run key | `%LOCALAPPDATA%\AgentSlot\logs\bridge.log` |
+
+One service keeps every saved connection online with a single built-in runtime. Manage it with:
+
+```bash
+agentslot-bridge service status          # running state and per-instance connection state
+agentslot-bridge service restart         # e.g. after `agentslot-bridge login claude`
+agentslot-bridge service stop            # stop until next login (macOS/Linux) or next start
+agentslot-bridge service uninstall       # stop and no longer start at login; saved connections stay
+agentslot-bridge service run             # run in the foreground instead of as a service
+```
+
+Saved connections live in `<user config dir>/agentslot/bridge-service.json` (mode 0600, contains tokens). A connection whose token is rotated stops retrying and reports `unauthorized` until it is connected again.
+
+Links never carry the console origin or other flags: the origin is fixed when the app is registered, so a web page cannot point the tool at another server. Agents should not open these links on a user's behalf; use the commands below for unattended setups.
+
+### 4. Connect a Local Server or Local API Key (terminal / automation)
 
 **Option A — Point at an existing local OpenAI-compatible server (Ollama, vLLM, LM Studio):**
 
@@ -57,7 +83,7 @@ agentslot-bridge models
 agentslot-bridge --api https://app.agentslot.ai --token "$AGENTSLOT_BRIDGE_TOKEN"
 ```
 
-### 4. Verify & Route
+### 5. Verify & Route
 
 ```bash
 agentslot instances get ins_... --json    # Verify display_state == "ready" and bridge.connected == true
@@ -68,4 +94,6 @@ agentslot models --json                   # Local models now appear under your a
 
 - **Instance shows `awaiting_credentials`**: The tunnel has not connected yet or has not reported any models. Verify the local server responds on `--local` and `agentslot-bridge` is running.
 - **Instance shows `suspended_overdue`**: Cloud seats ended and the number of self-hosted instances exceeds the remaining free + bonus allowance. Forwarding pauses without deleting instances or tokens; renew seats or delete excess self-hosted instances to resume automatically.
-- **Token rejected on connect**: Rotate with `agentslot instances bridge-rotate ins_...` and update `AGENTSLOT_BRIDGE_TOKEN`.
+- **Token rejected on connect**: Rotate with `agentslot instances bridge-rotate ins_...` and update `AGENTSLOT_BRIDGE_TOKEN`, or click **Connect this computer** again for a background-service connection.
+- **Clicking Connect this computer does nothing**: The link handler is not registered (installed before link support, or no desktop session on Linux). Re-run the installer or `agentslot-bridge register-app --api https://app.agentslot.ai`.
+- **Background service not running**: Check `agentslot-bridge service status` and the log path above; on Linux without a systemd user instance, use `agentslot-bridge service run` in a terminal or process manager.
