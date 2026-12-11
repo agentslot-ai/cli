@@ -46,5 +46,17 @@
       "en": "Check instance states in the console and update credentials where asked; retry shortly if every instance is running.",
       "zh": "在控制台查看实例状态，并按提示更新凭证；实例都在运行时，稍后重试。"
     }
+  },
+  {
+    "type": "account_sign_in_expired",
+    "status": 403,
+    "summary": {
+      "en": "The sign-in of the account the request was routed to has expired; only signing in again restores it.",
+      "zh": "请求所路由到的托管账号登录已失效，只有重新登录才能恢复。"
+    },
+    "action": {
+      "en": "Sign in to the account again on the instance page in the console; the instance keeps its slot and egress.",
+      "zh": "在控制台的实例页重新登录该账号；实例保留原有环境与出口。"
+    }
   }
 ]

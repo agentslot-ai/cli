@@ -3,12 +3,14 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -147,6 +149,7 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
   agentslot instances providers <ins_...> [--json]
   agentslot instances wait <ins_...> [--timeout 120s] [--interval 2s] [--state awaiting_credentials|ready] [--json]
   agentslot instances set-key <ins_...> [--provider <id>] [--base-url <url>] (--api-key-env <VAR> | --api-key-stdin) [--test-only] [--json]
+  agentslot instances import-account <ins_...> --provider codex|claude (--file <path> | --stdin) [--accept-risk] [--yes] [--json]
   agentslot instances bridge-rotate <ins_...> [--yes] [--json]
   agentslot instances usage <ins_...> [--window 1h|24h|7d|30d|all] [--json]
   agentslot instances quotas <ins_...> [--refresh | --history [--days 7]] [--json]
@@ -154,7 +157,10 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 A pro or basic instance redeems one unused one-month seat of its tier when it is created; its seat
 starts then and stays with the instance. renew extends the seat with unused seats, one month each.
 refresh erases the instance's credentials, sign-in and data and brings it up again with the same
-outbound IP. Cloud instances cannot be deleted; they end when their seat expires. delete applies to
+outbound IP. import-account makes the account in another tool's sign-in file the instance's
+subscription (Codex CLI's ~/.codex/auth.json, Claude Code's ~/.claude/.credentials.json, a
+one-account CLIProxyAPI or Sub2API export, or a claude setup-token on stdin); importing a ChatGPT
+account signs the tool the file came from out of it, so it asks for confirmation (--yes). Cloud instances cannot be deleted; they end when their seat expires. delete applies to
 self-hosted instances. quotas shows what is left of the account or key the instance holds, for every
 limit the vendor reports: --refresh reads it again from the vendor (at most once in 30 seconds),
 --history lists the readings kept of each limit since the instance last started. --json prints the
@@ -500,6 +506,110 @@ cards as the API returns them.`)
 			id, detail["display_state"], detail["credential_fingerprint"], detail["model_count"])
 		return nil
 
+	case "import-account":
+		if len(args) < 2 {
+			return usageErr("instance ID is required", "Usage: agentslot instances import-account ins_... --provider codex --file ~/.codex/auth.json --yes")
+		}
+		id := args[1]
+		fsFlags := flag.NewFlagSet("instances import-account", flag.ContinueOnError)
+		fsFlags.SetOutput(io.Discard)
+		provider := fsFlags.String("provider", "", "Subscription the file signs in to: codex (ChatGPT) or claude")
+		file := fsFlags.String("file", "", "Read the sign-in file from this path")
+		fromStdin := fsFlags.Bool("stdin", false, "Read the sign-in file (or a claude setup-token) from stdin")
+		acceptRisk := fsFlags.Bool("accept-risk", false, "Accept the subscription's risk note (required for claude)")
+		if err := fsFlags.Parse(args[2:]); err != nil {
+			return usageErr(err.Error(), "Run 'agentslot instances --help'.")
+		}
+		prov := strings.TrimSpace(*provider)
+		if prov == "" {
+			return usageErr("--provider is required", "Pass --provider codex or --provider claude; 'agentslot instances providers <ins_...>' lists which take a file.")
+		}
+		const maxImportFile = 64 << 10
+		var text []byte
+		switch {
+		case *fromStdin && strings.TrimSpace(*file) != "":
+			return usageErr("pass either --file or --stdin, not both", "")
+		case *fromStdin:
+			b, err := io.ReadAll(io.LimitReader(a.IO.In, maxImportFile+1))
+			if err != nil {
+				return err
+			}
+			text = b
+		case strings.TrimSpace(*file) != "":
+			path := strings.TrimSpace(*file)
+			if rest, ok := strings.CutPrefix(path, "~/"); ok {
+				home := a.IO.HomeDir
+				if home == "" {
+					home, _ = os.UserHomeDir()
+				}
+				path = filepath.Join(home, rest)
+			}
+			st, err := os.Stat(path)
+			if err != nil {
+				return usageErr(err.Error(), "")
+			}
+			if st.Size() > maxImportFile {
+				return usageErr(fmt.Sprintf("%s is larger than 64 KB, more than one account's sign-in file", *file), "Export one account and import that file.")
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return usageErr(err.Error(), "")
+			}
+			text = b
+		default:
+			return usageErr("pass --file <path> or --stdin", "Example: agentslot instances import-account ins_... --provider codex --file ~/.codex/auth.json --yes")
+		}
+		if len(text) > maxImportFile {
+			return usageErr("the sign-in file is larger than 64 KB, more than one account's", "Export one account and import that file.")
+		}
+		if strings.TrimSpace(string(text)) == "" {
+			return usageErr("the sign-in file is empty", "")
+		}
+		if err := a.requireConfirmation("import a " + prov + " account into instance " + id + " (a ChatGPT sign-in is renewed, which signs the tool the file came from out of it)"); err != nil {
+			return err
+		}
+		body := map[string]any{"provider": prov, "files": []string{string(text)}}
+		if *acceptRisk {
+			body["confirm_risk"] = true
+		}
+		// A Claude account may first need the instance rebuilt with more memory (202); the import is
+		// sent again until the instance is ready, for at most two minutes.
+		deadline := a.IO.Now().Add(2 * time.Minute)
+		preparing := false
+		for {
+			var resp struct {
+				State    string         `json:"state"`
+				Message  string         `json:"message"`
+				Instance map[string]any `json:"instance"`
+			}
+			status, err := cc.Do(ctx, http.MethodPost, "/api/v1/instances/"+url.PathEscape(id)+"/signin/import", body, &resp)
+			var ce *CLIError
+			switch {
+			case err == nil && status != http.StatusAccepted:
+				if a.Opts.JSON {
+					return a.writeJSON(resp.Instance)
+				}
+				fmt.Fprintf(a.IO.Out, "Imported %v account into %s (state=%v, fingerprint=%v, models=%v).\n",
+					resp.Instance["provider_label"], id, resp.Instance["display_state"], resp.Instance["credential_fingerprint"], resp.Instance["model_count"])
+				return nil
+			case err == nil:
+				if !preparing {
+					fmt.Fprintln(a.IO.Err, resp.Message)
+				}
+				preparing = true
+			case preparing && errors.As(err, &ce) && (ce.Code == "not_ready" || ce.Code == "slot_unreachable"):
+			default:
+				return err
+			}
+			if a.IO.Now().After(deadline) {
+				return &CLIError{Code: "timeout", Message: "The instance is still being prepared for the account.", ExitCode: ExitRuntime,
+					Hint: "Run the same import again in a minute."}
+			}
+			if err := a.IO.Sleep(ctx, 3*time.Second); err != nil {
+				return err
+			}
+		}
+
 	case "bridge-rotate":
 		if len(args) < 2 {
 			return usageErr("instance ID is required", "Usage: agentslot instances bridge-rotate ins_... --yes")
@@ -700,7 +810,17 @@ func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
 		for _, item := range list {
 			m, _ := item.(map[string]any)
 			members, _ := m["members"].([]any)
-			fmt.Fprintf(tw, "%v\t%v\t%v\t%d\n", m["id"], m["name"], m["strategy"], len(members))
+			unreachable := 0
+			for _, mem := range members {
+				if mm, _ := mem.(map[string]any); mm["unreachable"] == true {
+					unreachable++
+				}
+			}
+			count := fmt.Sprint(len(members))
+			if unreachable > 0 {
+				count += fmt.Sprintf(" (%d unreachable)", unreachable)
+			}
+			fmt.Fprintf(tw, "%v\t%v\t%v\t%s\n", m["id"], m["name"], m["strategy"], count)
 		}
 		return tw.Flush()
 
@@ -1083,6 +1203,13 @@ minutes: each request's phase, tries, the instance its last try went to, and its
 	}
 	routes, _ := raw["routes"].([]any)
 	fmt.Fprintf(a.IO.Out, "Live routes (%v going, state %v):\n", raw["active"], raw["state"])
+	if ids, _ := raw["unreachable_instance_ids"].([]any); len(ids) > 0 {
+		names := make([]string, len(ids))
+		for i, id := range ids {
+			names[i] = fmt.Sprint(id)
+		}
+		fmt.Fprintf(a.IO.Out, "  Not reachable by the relay, left out of route groups: %s\n", strings.Join(names, ", "))
+	}
 	if len(routes) == 0 {
 		fmt.Fprintln(a.IO.Out, "  No requests in the last ten minutes.")
 		return nil

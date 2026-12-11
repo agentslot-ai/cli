@@ -124,6 +124,13 @@ printf '%s' "$OPENAI_API_KEY" | agentslot instances set-key ins_... --provider o
 # Custom OpenAI-compatible endpoint
 agentslot instances set-key ins_... --provider custom --base-url https://llm.internal.example/v1 --api-key-env MY_KEY --json
 
+# Bring a subscription account in from another tool's sign-in file instead of signing in through a browser
+# (providers marked "importable" in `instances providers`; one account per instance, so the file must hold one account).
+# Importing a ChatGPT account renews its sign-in, which signs the tool the file came from out of it: confirm with --yes.
+agentslot instances import-account ins_... --provider codex --file ~/.codex/auth.json --yes --json
+agentslot instances import-account ins_... --provider claude --file ~/.claude/.credentials.json --accept-risk --yes --json
+printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | agentslot instances import-account ins_... --provider claude --stdin --accept-risk --yes --json  # a token from `claude setup-token`
+
 # Renew a cloud instance with unused seats of its tier, one month each
 agentslot instances renew ins_... --months 1 --json
 
@@ -155,6 +162,8 @@ agentslot route-groups create --name prod --strategy priority --member ins_prima
 agentslot route-groups update rtg_... --name prod --strategy weighted_affinity --member ins_a:100 --member ins_b:100 --json
 agentslot route-groups delete rtg_... --yes
 ```
+
+A member with `"unreachable": true` is an instance whose slot the workspace's relay cannot read yet: the route group leaves it out until the relay reads it, and `agentslot routes live --json` lists the same instances in `unreachable_instance_ids`.
 
 ### Access Points (`asl_...`)
 

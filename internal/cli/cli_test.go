@@ -607,14 +607,15 @@ func TestRoutesLive(t *testing.T) {
 			map[string]any{"id": "b", "started_at": "2026-12-04T10:00:05Z", "instance_id": "ins_2", "model": "m2", "attempt": 2, "fallback": true, "phase": "attempt", "failed": false},
 			map[string]any{"id": "a", "started_at": "2026-12-04T10:00:00Z", "instance_id": "ins_1", "model": "m1", "attempt": 1, "fallback": false, "phase": "done",
 				"status": 200, "failed": false, "ttft_ms": 300, "duration_ms": 900, "finished_at": "2026-12-04T10:00:01Z"},
-		}})
+		}, "unreachable_instance_ids": []any{"ins_3"}})
 	}))
 	defer api.Close()
 	baseIO := cli.IO{HTTP: api.Client()}
 	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
 
 	code, out, errOut := runCLI(t, baseIO, append([]string{"routes", "live"}, auth...)...)
-	if code != cli.ExitOK || !strings.Contains(out, "1 going") || !strings.Contains(out, "ins_2") || !strings.Contains(out, "300ms") {
+	if code != cli.ExitOK || !strings.Contains(out, "1 going") || !strings.Contains(out, "ins_2") || !strings.Contains(out, "300ms") ||
+		!strings.Contains(out, "Not reachable by the relay, left out of route groups: ins_3") {
 		t.Fatalf("routes live: code=%d out=%q err=%q", code, out, errOut)
 	}
 	code, out, _ = runCLI(t, baseIO, append([]string{"routes", "live", "--json"}, auth...)...)
@@ -666,5 +667,86 @@ func TestInstanceQuotasVM2API(t *testing.T) {
 	if code != cli.ExitOK || !strings.Contains(out, "VM2API · max") || !strings.Contains(out, "58%") || !strings.Contains(out, "2026-12-02T") ||
 		!strings.Contains(out, "7 days · Fable") || strings.Contains(out, "7 days · Sonnet") {
 		t.Fatalf("vm2api quotas: code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+func TestInstancesImportAccount(t *testing.T) {
+	var bodies []map[string]any
+	calls := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/api/v1/instances/") || !strings.HasSuffix(r.URL.Path, "/signin/import") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		calls++
+		switch {
+		case strings.Contains(r.URL.Path, "ins_claude") && calls == 1:
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": "resizing", "message": "Preparing the instance for a Claude account."})
+		case strings.Contains(r.URL.Path, "ins_claude") && calls == 2:
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_ready", "message": "The instance's slot is not ready."}})
+		case strings.Contains(r.URL.Path, "ins_multi"):
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "import_rejected",
+				"message": "The account could not be imported: these files hold 2 accounts."}})
+		default:
+			provider, _ := body["provider"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"instance": map[string]any{
+				"id": "ins_x", "provider": provider, "provider_label": map[string]string{"codex": "ChatGPT", "claude": "Claude"}[provider],
+				"display_state": "ready", "credential_kind": "subscription", "credential_fingerprint": "bo***@example.com", "model_count": 3,
+			}})
+		}
+	}))
+	defer api.Close()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authJSON := `{"tokens":{"refresh_token":"rt"}}`
+	if err := os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte(authJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseIO := cli.IO{HTTP: api.Client(), HomeDir: home}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+
+	// Without --yes a non-interactive run asks for confirmation and sends nothing.
+	code, _, errOut := runCLI(t, baseIO, append([]string{"instances", "import-account", "ins_a", "--provider", "codex", "--file", "~/.codex/auth.json", "--no-input"}, auth...)...)
+	if code != cli.ExitUsage || len(bodies) != 0 {
+		t.Fatalf("unconfirmed import: code=%d calls=%d err=%s", code, len(bodies), errOut)
+	}
+	// A file is required, and only one source.
+	if code, _, _ := runCLI(t, baseIO, append([]string{"instances", "import-account", "ins_a", "--provider", "codex", "--yes"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("no file: code=%d", code)
+	}
+
+	code, out, errOut := runCLI(t, baseIO, append([]string{"instances", "import-account", "ins_a", "--provider", "codex", "--file", "~/.codex/auth.json", "--yes", "--json"}, auth...)...)
+	if code != cli.ExitOK || !strings.Contains(out, `"credential_kind": "subscription"`) {
+		t.Fatalf("codex import: code=%d out=%s err=%s", code, out, errOut)
+	}
+	files, _ := bodies[0]["files"].([]any)
+	if bodies[0]["provider"] != "codex" || len(files) != 1 || files[0] != authJSON || bodies[0]["confirm_risk"] != nil {
+		t.Fatalf("codex import body = %v", bodies[0])
+	}
+
+	// A Claude setup-token on stdin, waiting out the instance's preparation.
+	calls = 0
+	stdinIO := baseIO
+	stdinIO.In = strings.NewReader("sk-ant-oat01-token\n")
+	code, out, errOut = runCLI(t, stdinIO, append([]string{"instances", "import-account", "ins_claude", "--provider", "claude", "--stdin", "--accept-risk", "--yes"}, auth...)...)
+	if code != cli.ExitOK || calls != 3 || !strings.Contains(out, "Imported Claude account into ins_claude") || !strings.Contains(errOut, "Preparing the instance") {
+		t.Fatalf("claude import: code=%d calls=%d out=%q err=%q", code, calls, out, errOut)
+	}
+	if last := bodies[len(bodies)-1]; last["confirm_risk"] != true {
+		t.Fatalf("claude import body = %v", last)
+	}
+
+	// The slot's refusal is passed on as a usage error.
+	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "import-account", "ins_multi", "--provider", "codex", "--file", "~/.codex/auth.json", "--yes", "--json"}, auth...)...)
+	if code != cli.ExitUsage || !strings.Contains(errOut, "import_rejected") {
+		t.Fatalf("rejected import: code=%d err=%s", code, errOut)
 	}
 }

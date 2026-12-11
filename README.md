@@ -112,7 +112,7 @@ agentslot setup claude-code --write
 | `agentslot overview` | `aslp_...` | Unused and active seats, onboarding checklist, alerts, and renewal reminders |
 | `agentslot regions list` | `aslp_...` | Cities open for new instances and their current stock |
 | `agentslot connectors list` | `aslp_...` | Supported upstream connector types |
-| `agentslot instances <list\|get\|create\|update\|renew\|refresh\|rebuild\|delete\|providers\|wait\|usage\|set-key\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management |
+| `agentslot instances <list\|get\|create\|update\|renew\|refresh\|rebuild\|delete\|providers\|wait\|usage\|quotas\|set-key\|import-account\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management, including importing a subscription account from another tool's sign-in file |
 | `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Multi-instance failover route groups |
 | `agentslot access-points <list\|create\|update\|reveal\|rotate\|revoke\|usage>` | `aslp_...` | Gateway access points (`asl_...`) |
 | `agentslot usage` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics |
