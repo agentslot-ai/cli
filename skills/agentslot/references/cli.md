@@ -127,6 +127,8 @@ agentslot instances set-key ins_... --provider custom --base-url https://llm.int
 
 # Bring a subscription account in from another tool's sign-in file instead of signing in through a browser
 # (providers marked "importable" in `instances providers`; one account per instance, so the file must hold one account).
+# An outbound IP carries one account of each vendor, so the instance may first move to another IP of its city;
+# the command waits for that, as it waits for a Claude instance to grow its memory.
 # Importing a ChatGPT account renews its sign-in, which signs the tool the file came from out of it: confirm with --yes.
 agentslot instances import-account ins_... --provider codex --file ~/.codex/auth.json --yes --json
 agentslot instances import-account ins_... --provider claude --file ~/.claude/.credentials.json --accept-risk --yes --json

@@ -572,8 +572,10 @@ cards as the API returns them.`)
 		if *acceptRisk {
 			body["confirm_risk"] = true
 		}
-		// A Claude account may first need the instance rebuilt with more memory (202); the import is
-		// sent again until the instance is ready, for at most two minutes.
+		// A Claude account may first need the instance rebuilt with more memory, and any account an
+		// outbound IP without another account of its vendor (202, or 503 egress_provisioning while
+		// such an IP is bought); the import is sent again until the instance is ready, for at most two
+		// minutes.
 		deadline := a.IO.Now().Add(2 * time.Minute)
 		preparing := false
 		for {
@@ -598,6 +600,11 @@ cards as the API returns them.`)
 				}
 				preparing = true
 			case preparing && errors.As(err, &ce) && (ce.Code == "not_ready" || ce.Code == "slot_unreachable"):
+			case errors.As(err, &ce) && ce.Code == "egress_provisioning":
+				if !preparing {
+					fmt.Fprintln(a.IO.Err, ce.Message)
+				}
+				preparing = true
 			default:
 				return err
 			}

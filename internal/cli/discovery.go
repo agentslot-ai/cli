@@ -69,7 +69,7 @@ Inference Protocols:
 Tiers & Capacity (USD / month, BYOK — never includes model usage):
   Self-hosted : $0  (%d free self-hosted slots per account, +%d/Basic seat, +%d/Pro seat)
   Basic Seat  : $%d / instance / month (isolated container, encrypted vault, shared static IP)
-  Pro Seat    : $%d / instance / month (isolated container, encrypted vault, 1:1 dedicated static IP)
+  Pro Seat    : $%d / instance / month (isolated container, encrypted vault, residential/ISP static IP exclusive per vendor)
 
 Token Prefixes:
   asl_...   Gateway Access Point token (AGENTSLOT_API_KEY)

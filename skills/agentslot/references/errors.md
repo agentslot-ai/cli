@@ -34,6 +34,7 @@ Always inspect the live embedded error catalog via `agentslot errors --json` and
 | `409` | `insufficient_stock` | No city can take a new instance of this tier right now, so seats are not sold. Try again later |
 | `503` | `egress_provisioning` | The instance's fixed outbound IP is being bought and checked (usually under a minute). Send the same `instances create` again in about 10 seconds; nothing was created and no seat was used |
 | `503` | `no_capacity` | The city is out of stock for a new instance. Choose another city from `agentslot regions list --json` or try again later; no seat was used |
+| `503` | `vendor_ip_unavailable` | A subscription sign-in or import needs an outbound IP without another account of the same vendor (an IP carries one Claude, one OpenAI, one Google, one GitHub and one Cursor account at most), and the city has none right now. Try again later |
 | `409` | `region_not_sellable` | The city is closed for new instances. Choose another city |
 | `409` | `not_deletable` | Cloud instances stay with their seat. Use `agentslot instances refresh ins_... --yes` to start over |
 | `409` | `not_refreshable` | The instance is still starting, is being removed, or is a self-hosted instance |
