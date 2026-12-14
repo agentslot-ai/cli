@@ -79,7 +79,8 @@ agentslot setup opencode --write
 agentslot overview --json           # Alias: agentslot status --json
 agentslot regions list --json
 agentslot connectors list --json
-agentslot usage --window 24h --json
+agentslot usage --window 24h --json                             # Totals, series, and failures by error type, instance, access point and model (error_sources)
+agentslot usage failures --error rate_limit_error --json        # Failed requests, latest first, with the provider's error message (kept 7 days, credentials masked)
 agentslot routes live --json                                    # Requests being routed now and those finished in the last ten minutes
 agentslot billing get --json                                    # Unused seats, instance seats, payment networks
 agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json

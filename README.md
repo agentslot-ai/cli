@@ -115,7 +115,7 @@ agentslot setup claude-code --write
 | `agentslot instances <list\|get\|create\|update\|renew\|refresh\|rebuild\|delete\|providers\|wait\|usage\|quotas\|set-key\|import-account\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management, including importing a subscription account from another tool's sign-in file |
 | `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Multi-instance failover route groups |
 | `agentslot access-points <list\|create\|update\|reveal\|rotate\|revoke\|usage>` | `aslp_...` | Gateway access points (`asl_...`) |
-| `agentslot usage` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics |
+| `agentslot usage [failures]` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics, with failures by error type, instance, access point and model; `failures` lists failed requests with the provider's error message (kept 7 days, credentials masked) |
 | `agentslot billing <get\|checkout\|order\|redeem>` | `aslp_...` | Inspect seats, buy one-month seats with stablecoins or card, follow a payment, or redeem a code for seats |
 | `agentslot notifications <list\|read>` | `aslp_...` | Workspace notifications |
 | `agentslot settings <get\|update>` | `aslp_...` | Workspace name and email notification preferences |

@@ -1129,14 +1129,90 @@ func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
 
 func (a *App) cmdUsage(ctx context.Context, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.IO.Out, "Usage: agentslot usage [--window 1h|24h|7d|30d|all] [--json]")
+		fmt.Fprintln(a.IO.Out, `Usage:
+  agentslot usage [--window 1h|24h|7d|30d|all] [--json]
+  agentslot usage failures [--window 24h] [--error <name>] [--instance <ins_...>] [--access-point <acp_...>] [--limit 50] [--json]
+
+usage reports request and token metrics with failures by error name, instance, access point and
+model. usage failures lists failed requests, the latest first, with the provider's error message;
+keys and email addresses in messages are masked, and failed requests are kept for 7 days.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
 	if err != nil {
 		return err
 	}
+	if len(args) > 0 && args[0] == "failures" {
+		return a.fetchUsageFailures(ctx, cc, args[1:])
+	}
 	return a.fetchUsage(ctx, cc, "/api/v1/usage", args)
+}
+
+// maxFailureMessageColumn bounds the message shown per failed request in text output.
+const maxFailureMessageColumn = 100
+
+func (a *App) fetchUsageFailures(ctx context.Context, cc *ControlClient, args []string) error {
+	fsFlags := flag.NewFlagSet("usage failures", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	window := fsFlags.String("window", "24h", "Time window: 1h, 24h, 7d, 30d, or all")
+	errName := fsFlags.String("error", "", "Only failures of this name, such as rate_limit_error or http_503")
+	instance := fsFlags.String("instance", "", "Only failures this instance answered")
+	accessPoint := fsFlags.String("access-point", "", "Only failures of requests through this access point")
+	limit := fsFlags.Int("limit", 50, "Failed requests to list, 1 to 200")
+	if err := fsFlags.Parse(args); err != nil {
+		return usageErr(err.Error(), "Run 'agentslot usage --help'.")
+	}
+	if fsFlags.NArg() > 0 {
+		return usageErr(fmt.Sprintf("unexpected argument %q", fsFlags.Arg(0)), "Run 'agentslot usage --help'.")
+	}
+	switch *window {
+	case "1h", "24h", "7d", "30d", "all":
+	default:
+		return usageErr(fmt.Sprintf("invalid --window %q", *window), "Use 1h, 24h, 7d, 30d, or all.")
+	}
+	if *limit < 1 || *limit > 200 {
+		return usageErr(fmt.Sprintf("invalid --limit %d", *limit), "Use a limit between 1 and 200.")
+	}
+	q := url.Values{"window": {*window}, "limit": {strconv.Itoa(*limit)}}
+	for name, v := range map[string]string{"error": *errName, "instance_id": *instance, "access_point_id": *accessPoint} {
+		if v != "" {
+			q.Set(name, v)
+		}
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodGet, "/api/v1/usage/failures?"+q.Encode(), nil, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	failures, _ := raw["failures"].([]any)
+	fmt.Fprintf(a.IO.Out, "Failed requests (%s, kept %v days):\n", *window, raw["retention_days"])
+	if len(failures) == 0 {
+		fmt.Fprintln(a.IO.Out, "  None.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(a.IO.Out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  TIME\tSTATUS\tERROR\tINSTANCE\tMODEL\tMESSAGE")
+	for _, item := range failures {
+		f, _ := item.(map[string]any)
+		at, _ := f["at"].(string)
+		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			at = t.Local().Format("01-02 15:04:05")
+		}
+		msg, _ := f["message"].(string)
+		if r := []rune(msg); len(r) > maxFailureMessageColumn {
+			msg = string(r[:maxFailureMessageColumn]) + "…"
+		}
+		fmt.Fprintf(tw, "  %s\t%v\t%v\t%v\t%v\t%v\n", at, orDash(f["status"]), f["error"], orDash(f["instance_id"]), orDash(f["model"]), orDash(msg))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if more, _ := raw["has_more"].(bool); more {
+		fmt.Fprintln(a.IO.Out, "  More failed requests match; raise --limit or narrow with --error, --instance or --access-point.")
+	}
+	return nil
 }
 
 func (a *App) fetchUsage(ctx context.Context, cc *ControlClient, path string, args []string) error {
@@ -1163,8 +1239,36 @@ func (a *App) fetchUsage(ctx context.Context, cc *ControlClient, path string, ar
 	if rate, ok := totals["cache_hit_rate"].(float64); ok {
 		hit = fmt.Sprintf("%.1f%%", rate*100)
 	}
-	fmt.Fprintf(a.IO.Out, "Usage (%s):\n  Requests   : %v (%v succeeded, %v canceled)\n  Input Tok  : %v\n  Output Tok : %v\n  Cache Read : %v (hit rate %s)\n",
-		*window, totals["requests"], totals["successes"], totals["canceled"], totals["input_tokens"], totals["output_tokens"], totals["cache_read_tokens"], hit)
+	var failed float64
+	errs, _ := totals["errors"].(map[string]any)
+	for _, v := range errs {
+		n, _ := v.(float64)
+		failed += n
+	}
+	fmt.Fprintf(a.IO.Out, "Usage (%s):\n  Requests   : %v (%v succeeded, %v canceled, %v failed)\n  Input Tok  : %v\n  Output Tok : %v\n  Cache Read : %v (hit rate %s)\n",
+		*window, totals["requests"], totals["successes"], totals["canceled"], failed, totals["input_tokens"], totals["output_tokens"], totals["cache_read_tokens"], hit)
+	sources, _ := raw["error_sources"].([]any)
+	if len(sources) == 0 {
+		return nil
+	}
+	const shown = 10
+	fmt.Fprintln(a.IO.Out, "Failures by source:")
+	tw := tabwriter.NewWriter(a.IO.Out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  ERROR\tCOUNT\tINSTANCE\tACCESS POINT\tMODEL\tLAST")
+	for _, item := range sources[:min(len(sources), shown)] {
+		s, _ := item.(map[string]any)
+		last, _ := s["last_at"].(string)
+		if t, err := time.Parse(time.RFC3339Nano, last); err == nil {
+			last = t.Local().Format("01-02 15:04")
+		}
+		fmt.Fprintf(tw, "  %v\t%v\t%v\t%v\t%v\t%s\n", s["error"], s["count"], orDash(s["instance_id"]), orDash(s["access_point_id"]), orDash(s["model"]), last)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(sources) > shown {
+		fmt.Fprintf(a.IO.Out, "  ... %d more; --json lists them all.\n", len(sources)-shown)
+	}
 	return nil
 }
 

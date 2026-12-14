@@ -656,6 +656,72 @@ func TestUsageWindows(t *testing.T) {
 	}
 }
 
+func TestUsageErrorSources(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"window": "24h",
+			"totals": map[string]any{"requests": 10, "successes": 6, "canceled": 1, "errors": map[string]any{"rate_limit_error": 2, "http_503": 1}},
+			"error_sources": []any{
+				map[string]any{"error": "rate_limit_error", "instance_id": "ins_1", "access_point_id": "acp_1", "model": "claude-sonnet", "count": 2, "last_at": "2026-12-04T10:05:00Z"},
+				map[string]any{"error": "http_503", "instance_id": "", "access_point_id": "acp_1", "model": "claude-sonnet", "count": 1, "last_at": "2026-12-04T10:00:00Z"},
+			}})
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+	code, out, errOut := runCLI(t, baseIO, append([]string{"usage"}, auth...)...)
+	if code != cli.ExitOK || !strings.Contains(out, "3 failed") || !strings.Contains(out, "Failures by source:") ||
+		!strings.Contains(out, "rate_limit_error") || !strings.Contains(out, "ins_1") || !strings.Contains(out, "http_503") {
+		t.Fatalf("usage: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, _ = runCLI(t, baseIO, append([]string{"usage", "--json"}, auth...)...)
+	var got struct {
+		ErrorSources []map[string]any `json:"error_sources"`
+	}
+	if code != cli.ExitOK || json.Unmarshal([]byte(out), &got) != nil || len(got.ErrorSources) != 2 {
+		t.Fatalf("usage --json: code=%d out=%q", code, out)
+	}
+}
+
+func TestUsageFailures(t *testing.T) {
+	var asked []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/usage/failures" {
+			http.NotFound(w, r)
+			return
+		}
+		asked = append(asked, r.URL.RawQuery)
+		_ = json.NewEncoder(w).Encode(map[string]any{"retention_days": 7, "has_more": true, "failures": []any{
+			map[string]any{"at": "2026-12-04T10:05:00Z", "instance_id": "ins_1", "access_point_id": "acp_1", "model": "claude-sonnet",
+				"status": 429, "error": "rate_limit_error", "message": "You have reached your 5-hour usage limit. " + strings.Repeat("x", 200), "duration_ms": 900},
+			map[string]any{"at": "2026-12-04T10:00:00Z", "instance_id": "", "access_point_id": "acp_1", "model": "claude-sonnet",
+				"status": 503, "error": "http_503", "message": "", "duration_ms": 10},
+		}})
+	}))
+	defer api.Close()
+	baseIO := cli.IO{HTTP: api.Client()}
+	auth := []string{"--api", api.URL, "--token", "aslp_testtoken"}
+	code, out, errOut := runCLI(t, baseIO, append([]string{"usage", "failures", "--error", "rate_limit_error", "--instance", "ins_1", "--limit", "2"}, auth...)...)
+	if code != cli.ExitOK || !strings.Contains(out, "kept 7 days") || !strings.Contains(out, "5-hour usage limit") ||
+		strings.Contains(out, strings.Repeat("x", 120)) || !strings.Contains(out, "http_503") || !strings.Contains(out, "raise --limit") {
+		t.Fatalf("usage failures: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if len(asked) != 1 || asked[0] != "error=rate_limit_error&instance_id=ins_1&limit=2&window=24h" {
+		t.Errorf("asked %q", asked)
+	}
+	code, out, _ = runCLI(t, baseIO, append([]string{"usage", "failures", "--json"}, auth...)...)
+	var got struct {
+		Failures []map[string]any `json:"failures"`
+	}
+	if code != cli.ExitOK || json.Unmarshal([]byte(out), &got) != nil || len(got.Failures) != 2 {
+		t.Fatalf("usage failures --json: code=%d out=%q", code, out)
+	}
+	for _, bad := range [][]string{{"--limit", "0"}, {"--limit", "201"}, {"--window", "1y"}, {"extra"}} {
+		if code, _, _ := runCLI(t, baseIO, append(append([]string{"usage", "failures"}, bad...), auth...)...); code != cli.ExitUsage {
+			t.Errorf("usage failures %v: code=%d, want usage error", bad, code)
+		}
+	}
+}
+
 func TestInstanceQuotasVM2API(t *testing.T) {
 	card := map[string]any{"platform": "anthropic", "account_tier": "max", "utilization_5h": 0.42, "reset_5h": "1796230200",
 		"status_5h": "allowed", "utilization_7d_oi": 1.0, "status_7d_oi": "rejected", "readAt": "2026-12-05T08:00:00Z"}
