@@ -77,11 +77,11 @@ agentslot setup opencode --write
 
 ```bash
 agentslot overview --json           # Alias: agentslot status --json
-agentslot regions list --json
+agentslot regions list --json                                   # Stock by tier (stock) and by account class (class_stock)
 agentslot connectors list --json
 agentslot usage --window 24h --json                             # Totals, series, and failures by error type, instance, access point and model (error_sources)
 agentslot usage failures --error rate_limit_error --json        # Failed requests, latest first, with the provider's error message (kept 7 days, credentials masked)
-agentslot routes live --json                                    # Requests being routed now and those finished in the last ten minutes
+agentslot routes live --json                                    # Live and recently finished requests, with recorded attempt details
 agentslot billing get --json                                    # Unused seats, instance seats, payment networks
 agentslot billing checkout --tier pro --units 1 --method crypto --network tron --asset USDT --json
 agentslot billing checkout --tier basic --units 2 --method card --json
@@ -95,6 +95,8 @@ agentslot settings update --workspace-name "Acme Eng" --email-notifications true
 ```
 
 Usage counts each request once by how it ended: answered, failed (`errors`, keyed by the vendor's error type such as `rate_limit_error`, on VM2API instances VM2API's own error class such as `rate_limit` or `unavailable`, else `http_<status>`) or canceled by its client. A try that failed before another account took over counts for its tokens only, and requests the gateway refused before forwarding are not counted. `cache_hit_rate` is cache read tokens over the whole prompt (input, cache read and cache write tokens). `--window` is `1h`, `24h`, `7d`, `30d` or `all` (everything since the first request). `routes live` reports `state` (`live`, `connecting`, `not_ready`, `unsupported`), the number of requests going now, and each route's phase (`started`, `attempt`, `responding`, `attempt_done`, `done`, `dropped`), tries, instance, model, status and timings.
+
+With `--json`, supported Magpie relays include `requested_model` and ordered `attempts` when recorded. Attempts show the known workspace instance, model, status, an outcome category such as `quota_exhausted`, and measured timings. `attempt_details: partial` means some attempts may be missing; `complete` refers to the sequence, not to every timing field. Missing attempts or timings are unknown, not zero. No credentials, request contents, or raw upstream errors are included.
 
 Seats are sold as one-month units per tier, without a city, and stay available until used. Creating a Pro or Basic instance redeems one unused seat of its tier; the month starts at that moment and the seat stays with the instance. Nothing renews automatically.
 
@@ -111,8 +113,11 @@ agentslot instances get ins_... --json
 # Create a free/bonus self-hosted instance (returns one-time bridge token & command)
 agentslot instances create --tier bridge --alias local-ollama --json
 
-# Create a cloud instance in a specific city region and wait until ready for credentials
-agentslot instances create --tier pro --region us-west --alias anthropic-main --json
+# Create a cloud instance in a specific city region and wait until ready for credentials.
+# --class is the kind of account it is for: claude_gemini, codex_copilot, or api_key (default).
+# An outbound IP carries at most one instance of each subscription class, held from creation.
+# The instance takes only credentials of that class until it is changed with `instances change-class`.
+agentslot instances create --tier pro --region us-west --class claude_gemini --alias claude-main --json
 agentslot instances wait ins_... --timeout 120s --json
 
 # List supported built-in provider IDs for an instance
@@ -127,7 +132,8 @@ agentslot instances set-key ins_... --provider custom --base-url https://llm.int
 
 # Bring a subscription account in from another tool's sign-in file instead of signing in through a browser
 # (providers marked "importable" in `instances providers`; one account per instance, so the file must hold one account).
-# An outbound IP carries one account of each vendor, so the instance may first move to another IP of its city;
+# An outbound IP carries one instance of each subscription class (Claude/Gemini, ChatGPT/Copilot), so an instance
+# without a class yet may first move to another IP of its city;
 # the command waits for that, as it waits for a Claude instance to grow its memory.
 # Importing a ChatGPT account renews its sign-in, which signs the tool the file came from out of it: confirm with --yes.
 agentslot instances import-account ins_... --provider codex --file ~/.codex/auth.json --yes --json
@@ -138,7 +144,14 @@ printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | agentslot instances import-account ins_
 agentslot instances renew ins_... --months 1 --json
 
 # Start over on the same outbound IP: erases the credential, sign-in and data; keeps the alias, access points and route groups
+# (sign in to another account of the same class afterwards to reuse the seat for it)
 agentslot instances refresh ins_... --yes --json
+
+# Reuse the seat for another kind of account; the alias, access points, route groups and seat period stay.
+# Without --class it lists the classes and whether each keeps the outbound IP. A change erases the credential;
+# when the IP is not free for the class the instance moves to another IP of its city, only with --allow-ip-change
+agentslot instances change-class ins_... --json
+agentslot instances change-class ins_... --class codex_copilot --yes --json
 
 # Recreate the runtime and keep the stored credential
 agentslot instances rebuild ins_... --yes --json
@@ -161,10 +174,13 @@ agentslot instances delete ins_... --yes
 
 ```bash
 agentslot route-groups list --json
-agentslot route-groups create --name prod --strategy priority --member ins_primary --member ins_backup --json
-agentslot route-groups update rtg_... --name prod --strategy weighted_affinity --member ins_a:100 --member ins_b:100 --json
+agentslot route-groups create --name prod --member ins_primary --member ins_backup --json   # Magpie's defaults: --routing smart --stays auto
+agentslot route-groups update rtg_... --name prod --routing order --stays session --member ins_primary --member ins_backup --json
+agentslot route-groups update rtg_... --name prod --routing weight --member ins_a:300 --member ins_b:100 --json
 agentslot route-groups delete rtg_... --yes
 ```
+
+`--routing` is one of `smart`, `order`, `usage`, `pace`, `drain`, `pace-drain`, `fast`, `rotate`, `weight` and `--stays` one of `auto`, `session`, `turn`, `off`, `strict`, as the workspace's Magpie relay names them (see [gateway-api.md](gateway-api.md#route-groups-session-stickiness--failover)). Members are given in order; `:weight` (1–1000) counts under `weight` routing. The older `--strategy priority|weighted_affinity` is read as `order|weight` with `session` stays.
 
 A member with `"unreachable": true` is an instance whose slot the workspace's relay cannot read yet: the route group leaves it out until the relay reads it, and `agentslot routes live --json` lists the same instances in `unreachable_instance_ids`.
 

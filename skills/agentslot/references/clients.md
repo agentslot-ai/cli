@@ -95,6 +95,8 @@ magpie claude agentslot/your-model-id
 
 Always include `https://` in `url=...`; omitting the scheme causes Magpie to use plain HTTP.
 
+This is the recommended setup for users with several coding tools or computers. The illustrated guide is at https://agentslot.ai/docs/magpie/ (Chinese: https://agentslot.ai/zh/docs/magpie/).
+
 ## Application SDKs
 
 ### Python (OpenAI SDK)

@@ -99,11 +99,15 @@ func (a *App) cmdRegions(ctx context.Context, args []string) error {
 	}
 	regions, _ := raw["regions"].([]any)
 	tw := a.newTabWriter()
-	fmt.Fprintln(tw, "CODE\tLABEL\tPRO STOCK\tBASIC STOCK")
+	fmt.Fprintln(tw, "CODE\tLABEL\tPRO STOCK\tBASIC STOCK\tPRO CLAUDE/GEMINI\tPRO CHATGPT/COPILOT\tBASIC CHATGPT/COPILOT")
 	for _, item := range regions {
 		m, _ := item.(map[string]any)
 		stock, _ := m["stock"].(map[string]any)
-		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\n", m["code"], m["label"], stock["pro"], stock["basic"])
+		classes, _ := m["class_stock"].(map[string]any)
+		claude, _ := classes["claude_gemini"].(map[string]any)
+		codex, _ := classes["codex_copilot"].(map[string]any)
+		fmt.Fprintf(tw, "%v\t%v\t%v\t%v\t%v\t%v\t%v\n", m["code"], m["label_en"], stock["pro"], stock["basic"],
+			claude["pro"], codex["pro"], codex["basic"])
 	}
 	return tw.Flush()
 }
@@ -140,10 +144,12 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 		fmt.Fprintln(a.IO.Out, `Usage:
   agentslot instances list [--json]
   agentslot instances get <ins_...> [--json]
-  agentslot instances create --tier pro|basic|bridge [--region <code>] [--alias <name>] [--connector managed|<type>] [--json]
+  agentslot instances create --tier pro|basic|bridge [--region <code>] [--alias <name>] [--connector managed|<type>]
+                             [--class claude_gemini|codex_copilot|api_key] [--json]
   agentslot instances update <ins_...> (--alias <name> | --clear-alias) [--json]
   agentslot instances renew <ins_...> [--months 1] [--json]
   agentslot instances refresh <ins_...> [--yes] [--json]
+  agentslot instances change-class <ins_...> [--class claude_gemini|codex_copilot|api_key] [--allow-ip-change] [--yes] [--json]
   agentslot instances rebuild <ins_...> [--yes] [--json]
   agentslot instances delete <ins_...> [--yes]
   agentslot instances providers <ins_...> [--json]
@@ -157,7 +163,10 @@ func (a *App) cmdInstances(ctx context.Context, args []string) error {
 A pro or basic instance redeems one unused one-month seat of its tier when it is created; its seat
 starts then and stays with the instance. renew extends the seat with unused seats, one month each.
 refresh erases the instance's credentials, sign-in and data and brings it up again with the same
-outbound IP. import-account makes the account in another tool's sign-in file the instance's
+outbound IP; it may then hold another account of its class. change-class turns the instance to
+another kind of account, keeping its seat, alias, access points and route groups: it erases the
+credential, and the instance keeps its outbound IP unless the class is not free there, which needs
+--allow-ip-change. Without --class it lists the classes and what each involves. import-account makes the account in another tool's sign-in file the instance's
 subscription (Codex CLI's ~/.codex/auth.json, Claude Code's ~/.claude/.credentials.json, a
 one-account CLIProxyAPI or Sub2API export, or a claude setup-token on stdin); importing a ChatGPT
 account signs the tool the file came from out of it, so it asks for confirmation (--yes). Cloud instances cannot be deleted; they end when their seat expires. delete applies to
@@ -223,15 +232,25 @@ cards as the API returns them.`)
 		region := fsFlags.String("region", "", "City region code (required for pro/basic)")
 		alias := fsFlags.String("alias", "", "Optional lowercase alias (1-32 chars)")
 		connector := fsFlags.String("connector", "managed", "Connector type (default: managed)")
+		class := fsFlags.String("class", "", "Account class of a cloud instance: claude_gemini, codex_copilot, or api_key (default)")
 		if err := fsFlags.Parse(args[1:]); err != nil {
 			return usageErr(err.Error(), "Run 'agentslot instances --help'.")
 		}
 		if *tier != "pro" && *tier != "basic" && *tier != "bridge" {
 			return usageErr("--tier must be pro, basic, or bridge", "Example: agentslot instances create --tier bridge --alias local-ollama")
 		}
+		switch strings.TrimSpace(*class) {
+		case "", "claude_gemini", "codex_copilot", "api_key":
+		default:
+			return usageErr("--class must be claude_gemini, codex_copilot, or api_key",
+				"Example: agentslot instances create --tier pro --region us-west --class claude_gemini")
+		}
 		body := map[string]any{
 			"tier":           *tier,
 			"connector_type": *connector,
+		}
+		if c := strings.TrimSpace(*class); c != "" && *tier != "bridge" {
+			body["account_class"] = c
 		}
 		if strings.TrimSpace(*region) != "" {
 			body["region"] = strings.TrimSpace(*region)
@@ -333,6 +352,12 @@ cards as the API returns them.`)
 		}
 		fmt.Fprintf(a.IO.Out, "Refreshing instance %s; set its credential again once it is ready (state=%v).\n", id, raw["display_state"])
 		return nil
+
+	case "change-class":
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return usageErr("instance ID is required", "Usage: agentslot instances change-class ins_... --class codex_copilot --yes")
+		}
+		return a.changeAccountClass(ctx, cc, args[1], args[2:])
 
 	case "delete", "rm":
 		if len(args) < 2 {
@@ -793,9 +818,15 @@ func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
 	if len(args) == 0 || hasHelpFlag(args[:1]) {
 		fmt.Fprintln(a.IO.Out, `Usage:
   agentslot route-groups list [--json]
-  agentslot route-groups create --name <name> [--strategy priority|weighted_affinity] [--member <ins_id[:weight]> ...] [--json]
-  agentslot route-groups update <rtg_...> --name <name> [--strategy priority|weighted_affinity] [--member <ins_id[:weight]> ...] [--json]
-  agentslot route-groups delete <rtg_...> [--yes]`)
+  agentslot route-groups create --name <name> [--routing <routing>] [--stays <stays>] [--member <ins_id[:weight]> ...] [--json]
+  agentslot route-groups update <rtg_...> --name <name> [--routing <routing>] [--stays <stays>] [--member <ins_id[:weight]> ...] [--json]
+  agentslot route-groups delete <rtg_...> [--yes]
+
+A route group routes the way the workspace's Magpie relay routes a routing group:
+  --routing  smart (default; the member with quota to spare that renews soonest), order, usage, pace,
+             drain, pace-drain, fast, rotate, weight (by each member's :weight)
+  --stays    auto (default; while the member's cache is worth keeping), session, turn, off, strict
+Members are given in order. --strategy priority|weighted_affinity is still read as order|weight.`)
 		return nil
 	}
 	cc, err := a.controlClient(true)
@@ -813,7 +844,7 @@ func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
 		}
 		list, _ := raw["route_groups"].([]any)
 		tw := a.newTabWriter()
-		fmt.Fprintln(tw, "ID\tNAME\tSTRATEGY\tMEMBERS")
+		fmt.Fprintln(tw, "ID\tNAME\tROUTING\tSTAYS\tMEMBERS")
 		for _, item := range list {
 			m, _ := item.(map[string]any)
 			members, _ := m["members"].([]any)
@@ -827,7 +858,7 @@ func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
 			if unreachable > 0 {
 				count += fmt.Sprintf(" (%d unreachable)", unreachable)
 			}
-			fmt.Fprintf(tw, "%v\t%v\t%v\t%s\n", m["id"], m["name"], m["strategy"], count)
+			fmt.Fprintf(tw, "%v\t%v\t%v\t%v\t%s\n", m["id"], m["name"], m["routing"], m["stays"], count)
 		}
 		return tw.Flush()
 
@@ -847,7 +878,7 @@ func (a *App) cmdRouteGroups(ctx context.Context, args []string) error {
 			fmt.Fprintln(a.IO.Out, raw["id"])
 			return nil
 		}
-		fmt.Fprintf(a.IO.Out, "Created route group %v (%v, strategy=%v).\n", raw["id"], raw["name"], raw["strategy"])
+		fmt.Fprintf(a.IO.Out, "Created route group %v (%v, routing=%v, stays=%v).\n", raw["id"], raw["name"], raw["routing"], raw["stays"])
 		return nil
 
 	case "update":
@@ -895,7 +926,9 @@ func parseRouteGroupFlags(args []string) (map[string]any, error) {
 	fsFlags := flag.NewFlagSet("route-groups", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
 	name := fsFlags.String("name", "", "Route group name")
-	strategy := fsFlags.String("strategy", "priority", "Strategy: priority or weighted_affinity")
+	routingFlag := fsFlags.String("routing", "", "Routing: smart, order, usage, pace, drain, pace-drain, fast, rotate or weight")
+	stays := fsFlags.String("stays", "", "How long a conversation keeps its member: auto, session, turn, off or strict")
+	strategy := fsFlags.String("strategy", "", "Deprecated: priority (order) or weighted_affinity (weight)")
 	var membersFlag stringSliceFlag
 	fsFlags.Var(&membersFlag, "member", "Member instance ID or instance_id:weight (repeatable)")
 	if err := fsFlags.Parse(args); err != nil {
@@ -917,11 +950,13 @@ func parseRouteGroupFlags(args []string) (map[string]any, error) {
 		}
 		members = append(members, item)
 	}
-	return map[string]any{
-		"name":     strings.TrimSpace(*name),
-		"strategy": strings.TrimSpace(*strategy),
-		"members":  members,
-	}, nil
+	body := map[string]any{"name": strings.TrimSpace(*name), "members": members}
+	for key, v := range map[string]string{"routing": *routingFlag, "stays": *stays, "strategy": *strategy} {
+		if v = strings.TrimSpace(v); v != "" {
+			body[key] = v
+		}
+	}
+	return body, nil
 }
 
 func (a *App) cmdAccessPoints(ctx context.Context, args []string) error {
@@ -1284,7 +1319,7 @@ func (a *App) cmdRoutes(ctx context.Context, args []string) error {
 		fmt.Fprintln(a.IO.Out, `Usage: agentslot routes live [--json]
 
 Shows the requests the gateway is routing now and those it finished in the last ten
-minutes: each request's phase, tries, the instance its last try went to, and its timings.`)
+minutes. Use --json for recorded attempt details, including outcome categories and timings.`)
 		return nil
 	}
 	if args[0] != "live" {
@@ -1613,4 +1648,66 @@ func (a *App) cmdSettings(ctx context.Context, args []string) error {
 	default:
 		return usageErr(fmt.Sprintf("unknown settings subcommand %q", sub), "Use get or update.")
 	}
+}
+
+// changeAccountClass changes the account class of a cloud instance, or lists the classes it can
+// change to when none is named.
+func (a *App) changeAccountClass(ctx context.Context, cc *ControlClient, id string, args []string) error {
+	fsFlags := flag.NewFlagSet("instances change-class", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	class := fsFlags.String("class", "", "Account class: claude_gemini, codex_copilot or api_key")
+	allowIPChange := fsFlags.Bool("allow-ip-change", false, "Let the instance move to another outbound IP of its city when its own cannot take the class")
+	if err := fsFlags.Parse(args); err != nil {
+		return usageErr(err.Error(), "Run 'agentslot instances --help'.")
+	}
+	path := "/api/v1/instances/" + url.PathEscape(id) + "/account-class"
+	switch strings.TrimSpace(*class) {
+	case "":
+		var info struct {
+			AccountClass        *string `json:"account_class"`
+			ErasesCredential    bool    `json:"erases_credential"`
+			AvailableAt         *string `json:"available_at"`
+			IPChangeAvailableAt *string `json:"ip_change_available_at"`
+			Options             []struct {
+				AccountClass string `json:"account_class"`
+				Available    bool   `json:"available"`
+				Reason       string `json:"reason,omitempty"`
+				KeepsIP      bool   `json:"keeps_ip"`
+			} `json:"options"`
+		}
+		if _, err := cc.Do(ctx, http.MethodGet, path, nil, &info); err != nil {
+			return err
+		}
+		if a.Opts.JSON {
+			return a.writeJSON(info)
+		}
+		tw := a.newTabWriter()
+		fmt.Fprintln(tw, "CLASS\tAVAILABLE\tOUTBOUND IP")
+		for _, o := range info.Options {
+			available, ip := "yes", "kept"
+			if !o.Available {
+				available, ip = "no ("+o.Reason+")", "-"
+			} else if !o.KeepsIP {
+				ip = "changes (--allow-ip-change)"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", o.AccountClass, available, ip)
+		}
+		return tw.Flush()
+	case "claude_gemini", "codex_copilot", "api_key":
+	default:
+		return usageErr("--class must be claude_gemini, codex_copilot, or api_key",
+			"Example: agentslot instances change-class ins_... --class codex_copilot --yes")
+	}
+	if err := a.requireConfirmation("change instance " + id + " to " + strings.TrimSpace(*class) + ", erasing its credentials, sign-in and data"); err != nil {
+		return err
+	}
+	var raw map[string]any
+	if _, err := cc.Do(ctx, http.MethodPost, path, map[string]any{"account_class": strings.TrimSpace(*class), "allow_ip_change": *allowIPChange}, &raw); err != nil {
+		return err
+	}
+	if a.Opts.JSON {
+		return a.writeJSON(raw)
+	}
+	fmt.Fprintf(a.IO.Out, "Changed instance %s to %s; set its credential once it is ready (state=%v).\n", id, strings.TrimSpace(*class), raw["display_state"])
+	return nil
 }

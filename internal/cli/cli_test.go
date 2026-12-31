@@ -365,6 +365,7 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 	var checkout map[string]any
 	var renewMonths float64
 	var refreshed bool
+	var changedClass map[string]any
 	var redeemedCode string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -385,6 +386,21 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 			refreshed = true
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_a", "display_state": "awaiting_credentials"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/instances/ins_a/account-class":
+			_ = json.NewEncoder(w).Encode(map[string]any{"account_class": "claude_gemini", "erases_credential": true, "available_at": nil,
+				"ip_change_available_at": nil, "options": []map[string]any{
+					{"account_class": "claude_gemini", "available": false, "reason": "current", "keeps_ip": true},
+					{"account_class": "codex_copilot", "available": true, "keeps_ip": false},
+					{"account_class": "api_key", "available": true, "keeps_ip": true}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_a/account-class":
+			_ = json.NewDecoder(r.Body).Decode(&changedClass)
+			if changedClass["allow_ip_change"] != true {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "ip_change_required", "message": "Allow it."}})
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "ins_a", "account_class": "codex_copilot", "display_state": "awaiting_credentials"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/redemptions":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -442,6 +458,26 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 		t.Fatalf("instances refresh: code=%d err=%q", code, errOut)
 	}
 
+	// Without a class, change-class lists what each involves; a change asks first and names a new IP.
+	code, out, errOut = runCLI(t, baseIO, append([]string{"instances", "change-class", "ins_a"}, auth...)...)
+	if code != cli.ExitOK || changedClass != nil || !strings.Contains(out, "no (current)") || !strings.Contains(out, "changes (--allow-ip-change)") {
+		t.Fatalf("instances change-class without a class: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if code, _, _ = runCLI(t, baseIO, append([]string{"instances", "change-class", "ins_a", "--class", "claude", "--yes"}, auth...)...); code != cli.ExitUsage {
+		t.Fatalf("instances change-class to an unknown class: code=%d", code)
+	}
+	if code, _, _ = runCLI(t, baseIO, append([]string{"instances", "change-class", "ins_a", "--class", "codex_copilot", "--no-input"}, auth...)...); code == cli.ExitOK || changedClass != nil {
+		t.Fatalf("instances change-class without confirmation: code=%d sent=%v", code, changedClass)
+	}
+	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "change-class", "ins_a", "--class", "codex_copilot", "--yes", "--json"}, auth...)...)
+	if code != cli.ExitConflict || !strings.Contains(errOut, "ip_change_required") {
+		t.Fatalf("instances change-class that needs another IP: code=%d err=%q", code, errOut)
+	}
+	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "change-class", "ins_a", "--class", "codex_copilot", "--allow-ip-change", "--yes"}, auth...)...)
+	if code != cli.ExitOK || changedClass["account_class"] != "codex_copilot" {
+		t.Fatalf("instances change-class: code=%d sent=%v err=%q", code, changedClass, errOut)
+	}
+
 	// Cloud instances are not deleted: the conflict comes back with its structured code.
 	code, _, errOut = runCLI(t, baseIO, append([]string{"instances", "delete", "ins_a", "--yes", "--json"}, auth...)...)
 	if code != cli.ExitConflict || !strings.Contains(errOut, "not_deletable") {
@@ -450,7 +486,7 @@ func TestBillingCryptoCheckoutAndInstanceSeats(t *testing.T) {
 }
 
 func TestConnectorsAndAllowlistedInstanceCreate(t *testing.T) {
-	var createdConnector string
+	var createdConnector, createdClass string
 	allowVM2API := true
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -466,9 +502,11 @@ func TestConnectorsAndAllowlistedInstanceCreate(t *testing.T) {
 				Tier          string `json:"tier"`
 				ConnectorType string `json:"connector_type"`
 				Alias         string `json:"alias"`
+				AccountClass  string `json:"account_class"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			createdConnector = req.ConnectorType
+			createdClass = req.AccountClass
 			if req.ConnectorType == "vm2api" && !allowVM2API {
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -505,6 +543,18 @@ func TestConnectorsAndAllowlistedInstanceCreate(t *testing.T) {
 		"--tier", "basic", "--region", "us-nyc", "--connector", "vm2api", "--alias", "vm-lab")
 	if code != cli.ExitOK || createdConnector != "vm2api" || !strings.Contains(out, "connector=vm2api") {
 		t.Fatalf("instances create vm2api: code=%d connector=%q out=%q err=%q", code, createdConnector, out, errOut)
+	}
+
+	// The account class is passed for a cloud instance; an unknown one is a usage error.
+	code, _, errOut = runCLI(t, baseIO, "instances", "create", "--api", api.URL, "--token", "aslp_testtoken",
+		"--tier", "pro", "--region", "us-nyc", "--class", "claude_gemini", "--json")
+	if code != cli.ExitOK || createdClass != "claude_gemini" {
+		t.Fatalf("instances create --class: code=%d class=%q err=%q", code, createdClass, errOut)
+	}
+	code, _, _ = runCLI(t, baseIO, "instances", "create", "--api", api.URL, "--token", "aslp_testtoken",
+		"--tier", "pro", "--class", "claude", "--json")
+	if code != cli.ExitUsage {
+		t.Fatalf("instances create with an unknown class: code=%d, want %d", code, cli.ExitUsage)
 	}
 
 	// Non-allowlisted 403 maps cleanly to ExitAuth with structured error code.
@@ -604,7 +654,11 @@ func TestRoutesLive(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "active": 1, "routes": []any{
-			map[string]any{"id": "b", "started_at": "2026-12-04T10:00:05Z", "instance_id": "ins_2", "model": "m2", "attempt": 2, "fallback": true, "phase": "attempt", "failed": false},
+			map[string]any{"id": "b", "started_at": "2026-12-04T10:00:05Z", "instance_id": "ins_2", "model": "m2", "attempt": 2, "fallback": true, "phase": "attempt", "failed": false,
+				"requested_model": "default/m2", "attempt_details": "partial", "attempts": []any{
+					map[string]any{"attempt": 1, "instance_id": "ins_1", "status": 429, "reason": "quota_exhausted", "send_ms": 0},
+					map[string]any{"attempt": 2, "instance_id": "ins_2"},
+				}},
 			map[string]any{"id": "a", "started_at": "2026-12-04T10:00:00Z", "instance_id": "ins_1", "model": "m1", "attempt": 1, "fallback": false, "phase": "done",
 				"status": 200, "failed": false, "ttft_ms": 300, "duration_ms": 900, "finished_at": "2026-12-04T10:00:01Z"},
 		}, "unreachable_instance_ids": []any{"ins_3"}})
@@ -624,6 +678,17 @@ func TestRoutesLive(t *testing.T) {
 	}
 	if code != cli.ExitOK || json.Unmarshal([]byte(out), &got) != nil || len(got.Routes) != 2 {
 		t.Fatalf("routes live --json: code=%d out=%q", code, out)
+	}
+	attempts, _ := got.Routes[0]["attempts"].([]any)
+	if len(attempts) != 2 || got.Routes[0]["attempt_details"] != "partial" || got.Routes[0]["requested_model"] != "default/m2" {
+		t.Fatalf("route attempt diagnostics not preserved: %s", out)
+	}
+	first, _ := attempts[0].(map[string]any)
+	if first["reason"] != "quota_exhausted" || first["instance_id"] != "ins_1" || first["send_ms"] != float64(0) {
+		t.Fatalf("first attempt fields not preserved: %s", out)
+	}
+	if _, ok := got.Routes[1]["attempts"]; ok {
+		t.Fatalf("unexpected attempt details for a legacy route: %s", out)
 	}
 	state = "unsupported"
 	if code, out, _ = runCLI(t, baseIO, append([]string{"routes", "live"}, auth...)...); code != cli.ExitOK || !strings.Contains(out, "not supported") {

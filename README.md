@@ -110,10 +110,10 @@ agentslot setup claude-code --write
 | `agentslot setup <client>` | Optional | Print or safely merge configs (`claude-code`, `codex`, `opencode`, `cursor`, `cline`, `roo-code`, `windsurf`, `cherry-studio`, `magpie`, `sdk-python`, `sdk-ts`, `env`) |
 | `agentslot auth <login\|status\|logout\|tokens>` | Mixed | Browser device-code login, PAT login (`--token-stdin`), and Personal API Token lifecycle |
 | `agentslot overview` | `aslp_...` | Unused and active seats, onboarding checklist, alerts, and renewal reminders |
-| `agentslot regions list` | `aslp_...` | Cities open for new instances and their current stock |
+| `agentslot regions list` | `aslp_...` | Cities open for new instances and their current stock, by tier and by account class |
 | `agentslot connectors list` | `aslp_...` | Supported upstream connector types |
-| `agentslot instances <list\|get\|create\|update\|renew\|refresh\|rebuild\|delete\|providers\|wait\|usage\|quotas\|set-key\|import-account\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management, including importing a subscription account from another tool's sign-in file |
-| `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Multi-instance failover route groups |
+| `agentslot instances <list\|get\|create\|update\|renew\|refresh\|change-class\|rebuild\|delete\|providers\|wait\|usage\|quotas\|set-key\|import-account\|bridge-rotate>` | `aslp_...` | Full cloud slot & local bridge lifecycle management, including importing a subscription account from another tool's sign-in file and changing a seat to another kind of account |
+| `agentslot route-groups <list\|create\|update\|delete>` | `aslp_...` | Route groups of instances and how requests are routed among them |
 | `agentslot access-points <list\|create\|update\|reveal\|rotate\|revoke\|usage>` | `aslp_...` | Gateway access points (`asl_...`) |
 | `agentslot usage [failures]` | `aslp_...` | Account-wide request, latency, cache, and token usage metrics, with failures by error type, instance, access point and model; `failures` lists failed requests with the provider's error message (kept 7 days, credentials masked) |
 | `agentslot billing <get\|checkout\|order\|redeem>` | `aslp_...` | Inspect seats, buy one-month seats with stablecoins or card, follow a payment, or redeem a code for seats |

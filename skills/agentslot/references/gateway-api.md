@@ -34,10 +34,16 @@ Run `agentslot models --json` (or `GET /v1/models`) to see every model name curr
 
 ## Route Groups, Session Stickiness & Failover
 
-- **Strategies**:
-  - `priority`: Uses the first healthy instance in order; returns new sessions to the highest-priority instance once recovered.
-  - `weighted_affinity`: Distributes new sessions across healthy instances while keeping each session pinned.
-- **Session stickiness**: Pass `AgentSlot-Session-Id: <conversation-id>` (coding agents such as Claude Code and OpenCode are also recognized automatically) so multi-turn conversations remain on one instance to preserve provider prompt cache.
+- **Routing**: a route group routes the way the workspace's Magpie relay routes a routing group, by Magpie's names:
+  - `smart` (default): of the instances with quota to spare, the one renewing soonest first.
+  - `order`: the first instance until it can't answer, then the next.
+  - `usage`: the instance with the most allowance left first.
+  - `pace`: the instance with the most of its week left per hour until it renews first.
+  - `drain`: one instance until it is used up, then the next; `pace-drain` picks as `pace`, then keeps it until used up.
+  - `fast`: the instance that answered fastest lately first.
+  - `rotate`: each new conversation to the next instance; `weight`: by each member's weight.
+- **Stays**: how long a conversation keeps the instance that answered it: `auto` (default) while its prompt cache is worth keeping, `session` for the whole conversation, `turn` within a turn, `off` never, `strict` always (never moved).
+- **Session stickiness**: Pass `AgentSlot-Session-Id: <conversation-id>` (coding agents such as Claude Code and OpenCode are also recognized automatically) so multi-turn conversations are recognized as one and keep their instance as the group's stays says.
 - **Failover**: If the selected instance fails before streaming output starts (429 rate limit, invalid key, unreachable egress, temporary upstream error), the request automatically fails over to the next healthy member in the route group. Once output starts streaming, the request does not switch mid-stream.
 
 ## Limits & Tracing
